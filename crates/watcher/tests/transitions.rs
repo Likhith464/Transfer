@@ -278,6 +278,12 @@ async fn daemon_counts_new_items_against_sqlite_without_transferring() {
     let db_path = tmp.path().join("state.db");
     let store = StateStore::open(&db_path).unwrap();
 
+    let dest = tmp.path().join("library");
+    let dest_str = dest.display().to_string();
+    let copy = dest.join("Media/2023/11 - November/Photos/old.jpg");
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    std::fs::write(&copy, [1u8; 100]).unwrap();
+    let (digest, _) = usb_sync_sorter::hash_file_blake3(&copy).unwrap();
     let synced_entry = RemoteEntry {
         storage_id: "primary".into(),
         logical_rel_path: "DCIM/Camera/old.jpg".into(),
@@ -325,7 +331,7 @@ async fn daemon_counts_new_items_against_sqlite_without_transferring() {
             &dev_desc,
             usb_sync_core::TransferMode::Copy,
             false,
-            "C:\\Dest",
+            &dest_str,
         )
         .unwrap();
     let tid = store
@@ -341,8 +347,8 @@ async fn daemon_counts_new_items_against_sqlite_without_transferring() {
         .commit_new_blob(
             tid,
             &dev_desc.id.0,
-            "C:\\Dest",
-            usb_sync_sorter::Blake3Digest([7u8; 32]),
+            &dest_str,
+            digest,
             100,
             "Media/2023/11 - November/Photos/old.jpg",
             usb_sync_sorter::MediaCategory::Photo,
@@ -385,7 +391,7 @@ async fn daemon_counts_new_items_against_sqlite_without_transferring() {
     let daemon = WatcherDaemon::with_notifier(
         store,
         WatcherConfig {
-            dest_root: PathBuf::from("C:\\Dest"),
+            dest_root: dest,
             state_db_path: db_path.clone(),
             cli_exe_path: PathBuf::from("usb-sync.exe"),
             adb_path: None,
@@ -620,4 +626,43 @@ async fn pause_flag_suppresses_watcher_events_during_transfer() {
         captured.lock().unwrap().is_empty(),
         "watcher must emit zero notifications while pause_flag is true"
     );
+}
+
+#[test]
+fn rapid_disconnect_does_not_reset_cooldown() {
+    let mut tracker = TransitionTracker::new(30);
+    let adb = |auth, time| event("adb:S", "S", TransportKind::Adb, UsbMode::Adb, auth, time);
+    assert!(matches!(
+        tracker.observe(&adb(AuthState::Ready, 1)),
+        NotifyDecision::Notify { .. }
+    ));
+    tracker.observe(&adb(AuthState::Disconnected, 2));
+    assert_eq!(
+        tracker.observe(&adb(AuthState::Ready, 3)),
+        NotifyDecision::Ignore
+    );
+    tracker.observe(&adb(AuthState::Disconnected, 40));
+    assert!(matches!(
+        tracker.observe(&adb(AuthState::Ready, 41)),
+        NotifyDecision::Notify { .. }
+    ));
+}
+#[test]
+fn revoked_adb_no_longer_masks_ready_wpd() {
+    let mut tracker = TransitionTracker::new(30);
+    let adb = |auth, time| event("adb:S", "S", TransportKind::Adb, UsbMode::Adb, auth, time);
+    tracker.observe(&adb(AuthState::Ready, 1));
+    tracker.observe(&adb(AuthState::Unauthorized, 2));
+    let mtp = event(
+        "wpd:S",
+        "S",
+        TransportKind::WpdMtp,
+        UsbMode::FileTransferMtp,
+        AuthState::Ready,
+        3,
+    );
+    assert!(matches!(
+        tracker.observe(&mtp),
+        NotifyDecision::Notify { .. }
+    ));
 }

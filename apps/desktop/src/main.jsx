@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { createRoot } from 'react-dom/client';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { openPath, revealItemInDir } from '@tauri-apps/plugin-opener';
 import './style.css';
@@ -188,7 +187,7 @@ function HoverPreviewPopover({ info, data, posterSrc, loading, videoProgress, on
 
 function App() {
   const [tab, setTab] = useState('Browse');
-  const [dest, setDest] = useState('D:\\PhoneSync');
+  const [dest, setDest] = useState(isTauri ? '' : 'D:\\PhoneSync');
   const [stateDbPath, setStateDbPath] = useState('');
   const [mode, setMode] = useState('copy');
   const [confirmCut, setConfirmCut] = useState(false);
@@ -209,6 +208,10 @@ function App() {
   const [thumbCache, setThumbCache] = useState({});
   const inflightThumbs = useRef(new Set());
   const isTransferringRef = useRef(false);
+
+  const loadVersion = useRef(0);
+  const planVersion = useRef(0);
+  const currentLoader = useRef(null);
   const loadedDeviceIdRef = useRef('');
 
   // Hover-to-preview state (350ms debounce)
@@ -221,6 +224,7 @@ function App() {
   const hoverCacheRef = useRef({});
 
   // Preview modal state
+  const previewVersion = useRef(0);
   const [previewFile, setPreviewFile] = useState(null);
   const [previewSrc, setPreviewSrc] = useState(null);
   const [previewPath, setPreviewPath] = useState('');
@@ -249,7 +253,6 @@ function App() {
   });
   const [syncResult, setSyncResult] = useState(null);
   const [completedItems, setCompletedItems] = useState([]);
-  const [lastDest, setLastDest] = useState('');
   const [history, setHistory] = useState([]);
   const [errorMsg, setErrorMsg] = useState('');
   const [heifCodecMissing, setHeifCodecMissing] = useState(false);
@@ -274,8 +277,23 @@ function App() {
 
   const running = ['scanning', 'starting', 'transferring', 'verifying'].includes(progress.phase);
 
+  // Approval covers one reviewed selection, mode, destination and device.
+  useEffect(() => {
+    setConfirmCut(false);
+  }, [selectedIds, tab, mode, dest, activeDevice?.id, limit, maxSizeMb, separateScreenRec, excludeWaSent]);
+
+  useEffect(() => {
+    planVersion.current++;
+    setDryRun(null);
+  }, [dest, activeDevice?.id, mode, limit, maxSizeMb, separateScreenRec, excludeWaSent]);
+
+  const changeDest = (value) => {
+    setDest(value);
+    setDeviceFiles(prev => prev.map(f => ({ ...f, already_synced: false, planned_dest_path: null })));
+  };
+
   const loadFiles = useCallback(
-    async (devIdOverride, reason = 'manual') => {
+    async (devIdOverride, reason = 'manual', library = dest) => {
       if (isTransferringRef.current) {
         console.log('[list_device_files] blocked while transfer active; reason:', reason);
         return;
@@ -297,10 +315,20 @@ function App() {
         setDeviceFiles(DEMO_FILES);
         return;
       }
+      const version = ++loadVersion.current;
       setLoadingFiles(true);
+      setSelectedIds(new Set());
+      setDeviceFiles([]);
+      previewVersion.current++;
+      setPreviewFile(null);
+      hoverTokenRef.current++;
+      setHoverInfo(null);
+      loadedDeviceIdRef.current = '';
+      planVersion.current++;
+      setDryRun(null);
       try {
         const list = await invoke('list_devices', { transport: 'auto' });
-        if (isTransferringRef.current) {
+        if (version !== loadVersion.current || isTransferringRef.current) {
           console.log('[list_device_files] aborted after list_devices because transfer started; reason:', reason);
           return;
         }
@@ -322,11 +350,11 @@ function App() {
         const res = await invoke('list_device_files', {
           deviceId: target,
           transport: 'auto',
-          dest,
+          dest: library.trim(),
           excludeWhatsappSent: excludeWaSent,
           separateScreenRecordings: separateScreenRec,
         });
-        if (isTransferringRef.current) return;
+        if (version !== loadVersion.current || isTransferringRef.current) return;
         loadedDeviceIdRef.current = target;
         setUsbModeLabel(res.usb_mode_label);
         setDeviceFiles(res.files);
@@ -337,13 +365,15 @@ function App() {
         setSelectedIds(new Set());
         setVisibleCount(PAGE_SIZE);
       } catch (err) {
-        setErrorMsg(String(err));
+        if (version === loadVersion.current) setErrorMsg(String(err));
       } finally {
-        setLoadingFiles(false);
+        if (version === loadVersion.current) setLoadingFiles(false);
       }
     },
     [selectedDeviceId, dest, excludeWaSent, separateScreenRec],
   );
+
+  currentLoader.current = loadFiles;
 
   const refreshHistory = useCallback(async () => {
     if (!isTauri) return;
@@ -360,9 +390,9 @@ function App() {
         setDest(info.default_dest);
         setStateDbPath(info.state_db_path);
         setAutostart(info.autostart_enabled);
+        currentLoader.current(undefined, 'initial-mount', info.default_dest);
       })
-      .catch(console.error);
-    loadFiles(undefined, 'initial-mount');
+      .catch(err => setErrorMsg(String(err)));
     refreshHistory();
 
     const unlisteners = [];
@@ -382,7 +412,7 @@ function App() {
       }
       setPopup(ev.payload);
       if (ev.payload?.device_id && ev.payload.device_id !== loadedDeviceIdRef.current) {
-        loadFiles(ev.payload.device_id, 'usb-device-ready-new-device');
+        currentLoader.current(ev.payload.device_id, 'usb-device-ready-new-device');
       }
     }).then((u) => unlisteners.push(u));
     listen('usb-toast-activated', (ev) => {
@@ -393,7 +423,7 @@ function App() {
       setSelectedDeviceId(ev.payload.device_id);
       setTab('Browse');
       if (ev.payload?.device_id && ev.payload.device_id !== loadedDeviceIdRef.current) {
-        loadFiles(ev.payload.device_id, 'usb-toast-activated-new-device');
+        currentLoader.current(ev.payload.device_id, 'usb-toast-activated-new-device');
       }
     }).then((u) => unlisteners.push(u));
 
@@ -405,13 +435,14 @@ function App() {
 
   const requestThumbnail = useCallback(async (fileId, mimeKind = 'image') => {
     if (!isTauri || isTransferringRef.current || inflightThumbs.current.has(fileId)) return;
+    const version = loadVersion.current;
     inflightThumbs.current.add(fileId);
     setThumbCache((prev) => ({ ...prev, [fileId]: { fast: null, hq: null } }));
 
     // 1. Instant MTP placeholder thumbnail if device exposes WPD_RESOURCE_THUMBNAIL.
     invoke('get_fast_thumbnail', { fileId })
       .then((fastPath) => {
-        if (fastPath) {
+        if (version === loadVersion.current && fastPath) {
           setThumbCache((prev) => ({
             ...prev,
             [fileId]: { ...(prev[fileId] || {}), fast: convertFileSrc(fastPath) },
@@ -432,6 +463,7 @@ function App() {
     // 2. Smoothly upgrade photos to crisp 480px JPEG thumbnail (WIC for HEIC/HEIF; max 2 concurrent).
     try {
       const res = await invoke('get_hq_thumbnail', { fileId });
+      if (version !== loadVersion.current) return;
       const hqPath = typeof res === 'string' ? res : res?.path;
       if (res?.codec_missing) setHeifCodecMissing(true);
       if (hqPath) {
@@ -446,6 +478,7 @@ function App() {
         }));
       }
     } catch (err) {
+      if (version !== loadVersion.current) return;
       const msg = String(err);
       if (msg.includes('transfer_in_progress') || msg.toLowerCase().includes('cancelled')) {
         inflightThumbs.current.delete(fileId);
@@ -536,6 +569,7 @@ function App() {
   }, []);
 
   const openPreviewModal = async (file) => {
+    const version = ++previewVersion.current;
     setPreviewFile(file);
     setPreviewSrc(null);
     setPreviewPath('');
@@ -551,14 +585,15 @@ function App() {
     setPreviewLoading(true);
     try {
       const res = await invoke('get_file_preview', { fileId: file.id, thumbnail: false });
+      if (version !== previewVersion.current) return;
       const localPath = typeof res === 'string' ? res : res?.path;
       if (res?.codec_missing) setHeifCodecMissing(true);
       setPreviewPath(localPath);
       setPreviewSrc(convertFileSrc(localPath));
     } catch (err) {
-      setPreviewError(String(err));
+      if (version === previewVersion.current) setPreviewError(String(err));
     } finally {
-      setPreviewLoading(false);
+      if (version === previewVersion.current) setPreviewLoading(false);
     }
   };
 
@@ -601,6 +636,7 @@ function App() {
 
   const toggleSelect = (id, ev) => {
     ev.stopPropagation();
+    setConfirmCut(false);
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -610,6 +646,7 @@ function App() {
   };
 
   const selectVisible = () => {
+    setConfirmCut(false);
     setSelectedIds((prev) => {
       const next = new Set(prev);
       visibleFiles.forEach((f) => next.add(f.id));
@@ -620,14 +657,14 @@ function App() {
   const handleBrowseDest = async () => {
     if (!isTauri) return;
     const chosen = await openDialog({ directory: true, multiple: false, defaultPath: dest });
-    if (typeof chosen === 'string' && chosen.trim()) setDest(chosen);
+    if (typeof chosen === 'string' && chosen.trim()) changeDest(chosen);
   };
 
-  const handleOpenFolder = async (folderPath) => {
-    const target = folderPath || lastDest || dest;
-    if (!target || !isTauri) return;
+  const handleOpenFolder = async () => {
+    if (!isTauri || !syncResult?.session_id) return;
+    setErrorMsg('');
     try {
-      await openPath(target);
+      await invoke('open_transfer_folder', { sessionId: syncResult.session_id });
     } catch (err) {
       setErrorMsg(`Could not open folder: ${err}`);
     }
@@ -642,13 +679,29 @@ function App() {
     }
   };
 
+  // The final report is authoritative even if progress events were throttled.
+  const finishProgress = (report) => {
+    setConfirmCut(false);
+    setDryRun(null);
+    const failed = report.files_failed > 0 || report.errors?.length > 0;
+    const ok = !failed && ['completed', 'paused'].includes(report.status);
+    const message = report.errors?.join(' | ') || (report.status === 'interrupted' ? 'Transfer interrupted. Refresh to check completed files.' : report.status);
+    if (!ok) setErrorMsg(message);
+    setProgress(p => ({
+      ...p, phase: ok ? 'complete' : failed ? 'failed' : 'cancelled',
+      percent: ok ? 100 : p.percent, message,
+      files_done: report.files_copied + report.files_deduped,
+      current_file: ok ? 'Complete' : p.current_file,
+    }));
+    return ok;
+  };
+
   const runSelectedTransfer = async (ids, transferMode = mode, confirmed = confirmCut) => {
-    if (!ids.length) return;
+    if (!ids.length || loadingFiles || previewBusy || isTransferringRef.current) return;
     if (transferMode === 'cut' && !confirmed) return;
     setErrorMsg('');
     setSyncResult(null);
     setCompletedItems([]);
-    setLastDest(dest);
     if (!isTauri) {
       setProgress({
         phase: 'complete',
@@ -664,7 +717,12 @@ function App() {
       return;
     }
     const uniqueIds = [...new Set(ids)];
-    const selectedFiles = deviceFiles.filter((f) => uniqueIds.includes(f.id));
+    const requested = new Set(uniqueIds);
+    const selectedFiles = deviceFiles.filter((f) => requested.has(f.id));
+    if (selectedFiles.length !== requested.size || loadedDeviceIdRef.current !== activeDevice?.id) {
+      setErrorMsg('Selection changed. Refresh the device and try again.');
+      return;
+    }
     const firstFileName = selectedFiles[0]?.name || '';
     const selectedBytes = selectedFiles.reduce((acc, f) => acc + (f.size_bytes || 0), 0);
     setProgress({
@@ -694,15 +752,18 @@ function App() {
         },
       });
       setSyncResult(report);
-      const hasErrors = report.errors?.length > 0 || report.files_failed > 0;
-      if (hasErrors) {
-        setErrorMsg(report.errors?.join(' | ') || `${report.files_failed} file(s) failed to transfer.`);
-      } else {
-        // Update synced flags locally from the completed batch (no full phone re-scan).
-        const copiedSet = new Set(uniqueIds);
-        setDeviceFiles((prev) => prev.map((f) => (copiedSet.has(f.id) ? { ...f, already_synced: true } : f)));
+      const ok = finishProgress(report);
+      if (ok) {
+        const copiedSet = new Set(report.plan.items.filter(item => item.action === 'copy').map(item => item.source_identity));
+        setDeviceFiles(prev => prev.flatMap(f => {
+          if (!copiedSet.has(f.id)) return [f];
+          if (transferMode === 'cut' && report.files_deleted === copiedSet.size) return [];
+          return [{ ...f, already_synced: true }];
+        }));
         setSelectedIds(new Set());
-        setConfirmCut(false);
+        if (copiedSet.size !== requested.size) {
+          setErrorMsg('Some selections were already synced or excluded. Refresh to review the current files.');
+        }
       }
       refreshHistory();
     } catch (err) {
@@ -710,6 +771,7 @@ function App() {
       setErrorMsg(msg);
       setProgress((p) => ({ ...p, phase: 'failed', message: msg }));
     } finally {
+      setConfirmCut(false);
       isTransferringRef.current = false;
     }
   };
@@ -730,10 +792,12 @@ function App() {
     setErrorMsg('');
     setConfirmCut(false);
     if (!isTauri) return;
+    const version = ++planVersion.current;
+    setDryRun(null);
     setPreviewBusy(true);
     try {
       const res = await invoke('run_dry_run', { request: buildBulkRequest() });
-      setDryRun(res);
+      if (version === planVersion.current) setDryRun(res);
     } catch (err) {
       setErrorMsg(String(err));
     } finally {
@@ -742,11 +806,16 @@ function App() {
   };
 
   const handleBulkStart = async () => {
-    if (mode === 'cut' && !confirmCut) return;
+    if (!dryRun || previewBusy || loadingFiles || isTransferringRef.current || (mode === 'cut' && !confirmCut)) return;
+    const request = {
+      ...buildBulkRequest(),
+      device_id: dryRun.report.device_id,
+      reviewed_ids: dryRun.report.plan.items.filter(item => item.action === 'copy').map(item => item.source_identity),
+    };
+    setDryRun(null);
     setErrorMsg('');
     setSyncResult(null);
     setCompletedItems([]);
-    setLastDest(dest);
     setTab('Progress');
     setProgress({
       phase: 'scanning',
@@ -761,17 +830,19 @@ function App() {
     });
     isTransferringRef.current = true;
     try {
-      const report = await invoke('start_sync', { request: buildBulkRequest() });
+      const report = await invoke('start_sync', { request });
       setSyncResult(report);
-      if (report.errors?.length > 0 || report.files_failed > 0) {
-        setErrorMsg(report.errors?.join(' | ') || `${report.files_failed} file(s) failed to transfer.`);
-      }
+      finishProgress(report);
+      setSelectedIds(new Set());
+      loadedDeviceIdRef.current = '';
+      setDeviceFiles([]);
       refreshHistory();
     } catch (err) {
       const msg = String(err);
       setErrorMsg(msg);
       setProgress((p) => ({ ...p, phase: 'failed', message: msg }));
     } finally {
+      setConfirmCut(false);
       isTransferringRef.current = false;
     }
   };
@@ -791,9 +862,6 @@ function App() {
     }
   };
 
-  const win = (action) => {
-    if (isTauri) getCurrentWindow()[action]().catch(console.error);
-  };
 
   const renderToggle = (label, on, fn) => (
     <button
@@ -809,8 +877,8 @@ function App() {
 
   return (
     <div className={'shell ' + (solid ? 'solid' : '')} style={{ '--tint': opacity / 100 }}>
-      <header onMouseDown={(e) => { if (e.target === e.currentTarget) win('startDragging'); }}>
-        <b className="brand" data-tauri-drag-region>Transfer<span>.</span></b>
+      <header>
+        <b className="brand">Transfer<span>.</span></b>
         <div className="top-tabs">
           {['Browse', 'Sync All', 'Progress', 'History', 'Settings'].map((t) => (
             <button
@@ -818,17 +886,13 @@ function App() {
               className={tab === t ? 'active' : ''}
               onClick={() => {
                 setTab(t);
+                if (t === 'Browse' && !running && !loadingFiles && !loadedDeviceIdRef.current) loadFiles(undefined, 'return-to-browse');
                 if (t === 'History') refreshHistory();
               }}
             >
               {t}
             </button>
           ))}
-        </div>
-        <div className="windowbuttons">
-          <button aria-label="Minimize" onClick={() => win('minimize')}>−</button>
-          <button aria-label="Maximize" onClick={() => win('toggleMaximize')}>□</button>
-          <button aria-label="Hide to tray" onClick={() => win('close')}>×</button>
         </div>
       </header>
 
@@ -1047,7 +1111,7 @@ function App() {
           <section className="glass">
             <b>Destination folder</b>
             <div className="field-row">
-              <input type="text" value={dest} onChange={(e) => setDest(e.target.value)} />
+              <input type="text" value={dest} onChange={(e) => changeDest(e.target.value)} />
               <button onClick={handleBrowseDest} disabled={!isTauri}>Browse…</button>
             </div>
           </section>
@@ -1088,7 +1152,7 @@ function App() {
               {renderToggle('Exclude WhatsApp Sent', excludeWaSent, setExcludeWaSent)}
             </div>
           </section>
-          <button className="primary" disabled={previewBusy || running} onClick={handleBulkDryRun}>
+          <button className="primary" disabled={!isTauri || loadingFiles || previewBusy || running} onClick={handleBulkDryRun}>
             {previewBusy ? 'Scanning…' : 'Generate Dry-Run Tree'}
           </button>
           {dryRun && (
@@ -1103,7 +1167,7 @@ function App() {
                   <span>Confirm deleting verified originals after BLAKE3 match and SQLite commit.</span>
                 </label>
               )}
-              <button className="primary" disabled={running || (mode === 'cut' && !confirmCut)} onClick={handleBulkStart}>
+              <button className="primary" disabled={!dryRun.report.plan.summary.to_copy || previewBusy || loadingFiles || running || (mode === 'cut' && !confirmCut)} onClick={handleBulkStart}>
                 Start Sync All ({dryRun.report.plan.summary.to_copy} files) →
               </button>
             </>
@@ -1113,7 +1177,7 @@ function App() {
 
       {tab === 'Progress' && (
         <main className="narrow">
-          <h1>{progress.phase === 'complete' ? 'All done.' : progress.phase === 'failed' ? 'Transfer paused.' : 'On the move.'}</h1>
+          <h1>{progress.phase === 'complete' ? 'All done.' : progress.phase === 'cancelled' ? 'Transfer interrupted.' : progress.phase === 'failed' ? 'Transfer failed.' : 'On the move.'}</h1>
           <p>{progress.phase} · {progress.speed_mb_s > 0 ? `${progress.speed_mb_s.toFixed(1)} MB/s` : '0.0 MB/s'}</p>
           <section className="glass">
             <strong className="percent">{Math.round(progress.percent)}%</strong>
@@ -1127,11 +1191,11 @@ function App() {
           <div className="toolbar">
             <button disabled={!running} onClick={handleCancelSync}>Cancel safely</button>
             {progress.phase === 'complete' && (
-              <button className="primary compact" onClick={() => handleOpenFolder(lastDest || dest)}>
+              <button className="primary compact" onClick={handleOpenFolder} disabled={!isTauri || !syncResult?.session_id}>
                 Open Folder in Explorer
               </button>
             )}
-            <button disabled={running} onClick={() => setTab('Browse')}>Back to Browse</button>
+            <button disabled={running} onClick={() => { setTab('Browse'); if (!loadedDeviceIdRef.current) loadFiles(undefined, 'return-to-browse'); }}>Back to Browse</button>
           </div>
           {syncResult && (
             <section className="glass">
@@ -1231,7 +1295,7 @@ function App() {
                       Cut
                     </button>
                   </div>
-                  <input className="dest-mini" value={dest} onChange={(e) => setDest(e.target.value)} title={dest} />
+                  <input className="dest-mini" value={dest} onChange={(e) => changeDest(e.target.value)} title={dest} />
                   <button className="chip" onClick={handleBrowseDest} disabled={!isTauri}>Browse</button>
                   {mode === 'cut' && (
                     <label className="cut-confirm">
@@ -1241,7 +1305,7 @@ function App() {
                   )}
                   <button
                     className="primary compact"
-                    disabled={mode === 'cut' && !confirmCut}
+                    disabled={previewBusy || loadingFiles || (mode === 'cut' && !confirmCut)}
                     onClick={() => runSelectedTransfer([...selectedIds], mode, confirmCut)}
                   >
                     Transfer Selected
@@ -1253,7 +1317,7 @@ function App() {
               )}
               {!running && progress.phase === 'complete' && (
                 <>
-                  <button className="primary compact" onClick={() => handleOpenFolder(lastDest || dest)}>
+                  <button className="primary compact" onClick={handleOpenFolder} disabled={!isTauri || !syncResult?.session_id}>
                     Open Folder in Explorer
                   </button>
                   <button className="chip" onClick={() => setTab('Progress')}>

@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Tauri 2 Organic Liquid Glass desktop shell for Fast Offline USB Media & File Sync Engine"
 
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

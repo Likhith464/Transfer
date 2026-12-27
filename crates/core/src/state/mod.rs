@@ -2,6 +2,41 @@ pub mod recovery;
 pub mod schema;
 
 use crate::config::TransferMode;
+use crate::engine::staging::{join_rel_path, to_fs_path};
+
+fn modified_ns(metadata: &std::fs::Metadata) -> Option<i64> {
+    metadata
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos()
+        .try_into()
+        .ok()
+}
+
+fn local_copy_matches(
+    root: &str,
+    rel: &str,
+    expected: &[u8],
+    size: u64,
+    stamp: Option<i64>,
+) -> bool {
+    let path = to_fs_path(&join_rel_path(Path::new(root), rel));
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() != size {
+        return false;
+    }
+    // Incremental scans use the saved write time. Deduplication passes None
+    // and re-hashes the existing bytes before discarding a staged copy.
+    if stamp.is_some() && stamp == modified_ns(&meta) {
+        return true;
+    }
+    usb_sync_sorter::hash_file_blake3(&path)
+        .is_ok_and(|(hash, len)| len == size && hash.0.as_slice() == expected)
+}
 use crate::error::StoreError;
 use crate::transport::{DeviceDescriptor, RemoteEntry};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -365,6 +400,12 @@ impl StateStore {
             .map(|d| d.source.as_db_str())
             .unwrap_or(DateSource::Unsorted.as_db_str());
         let captured_iso = date.map(|d| d.iso.as_str());
+        let stamp = std::fs::metadata(to_fs_path(&join_rel_path(
+            Path::new(dest_root),
+            dest_rel_path,
+        )))
+        .ok()
+        .and_then(|m| modified_ns(&m));
         self.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
             tx.execute(
@@ -383,6 +424,14 @@ impl StateStore {
                     device_id,
                     now,
                 ],
+            )?;
+            tx.execute(
+                "INSERT INTO blob_locations (blake3_hash,dest_root,canonical_rel_path,modified_ns)
+                 VALUES (?1,?2,?3,?4)
+                 ON CONFLICT(dest_root,blake3_hash) DO UPDATE SET
+                    canonical_rel_path=excluded.canonical_rel_path,
+                    modified_ns=excluded.modified_ns,last_verified_at=NULL",
+                params![digest.0.as_slice(), dest_root, dest_rel_path, stamp],
             )?;
             tx.execute(
                 "UPDATE file_transfers
@@ -591,6 +640,7 @@ impl StateStore {
 
     pub fn find_incomplete_for_device(
         &self,
+        dest_root: &str,
         device_id: &str,
         source_identity: &str,
     ) -> Result<Option<PendingTransfer>, StoreError> {
@@ -601,10 +651,11 @@ impl StateStore {
                         final_rel_path, pc_blake3, attempt_count
                  FROM file_transfers
                  WHERE device_id = ?1 AND source_identity = ?2
+                   AND session_id IN (SELECT session_id FROM sync_sessions WHERE dest_root=?3 AND status != 'running')
                    AND state IN ('discovered', 'planned', 'transferring', 'hashing', 'verifying_source', 'delete_pending')
-                 ORDER BY updated_at DESC
+                 ORDER BY updated_at DESC, id DESC
                  LIMIT 1",
-                params![device_id, source_identity],
+                params![device_id, source_identity, dest_root],
                 row_to_pending,
             )
             .optional()
@@ -691,10 +742,10 @@ impl StateStore {
     pub fn list_blobs_for_dest(&self, dest_root: &str) -> Result<Vec<BlobRecord>, StoreError> {
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT blake3_hash, size_bytes, canonical_rel_path, dest_root
-                 FROM content_blobs
-                 WHERE dest_root = ?1
-                 ORDER BY canonical_rel_path ASC",
+                "SELECT blake3_hash, size_bytes, blob_locations.canonical_rel_path, blob_locations.dest_root
+                 FROM blob_locations JOIN content_blobs USING(blake3_hash)
+                 WHERE blob_locations.dest_root = ?1
+                 ORDER BY blob_locations.canonical_rel_path ASC",
             )?;
             let mut out = Vec::new();
             let rows = stmt.query_map(params![dest_root], |r| {
@@ -717,12 +768,16 @@ impl StateStore {
         })
     }
 
-    pub fn mark_blob_verified(&self, digest: Blake3Digest) -> Result<(), StoreError> {
+    pub fn mark_blob_verified(
+        &self,
+        dest_root: &str,
+        digest: Blake3Digest,
+    ) -> Result<(), StoreError> {
         let now = now_epoch();
         self.with_conn(|conn| {
             conn.execute(
-                "UPDATE content_blobs SET last_verified_at = ?2 WHERE blake3_hash = ?1",
-                params![digest.0.as_slice(), now],
+                "UPDATE blob_locations SET last_verified_at = ?2 WHERE blake3_hash = ?1 AND dest_root=?3",
+                params![digest.0.as_slice(), now,dest_root],
             )?;
             Ok(())
         })
@@ -811,16 +866,24 @@ impl StateStore {
         &self,
         limit: usize,
     ) -> Result<Vec<(i64, String, String, String)>, StoreError> {
+        self.delete_audit_failures_for_device(None, limit)
+    }
+
+    pub fn delete_audit_failures_for_device(
+        &self,
+        device: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<(i64, String, String, String)>, StoreError> {
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT id, logical_rel_path, outcome, COALESCE(detail, '')
                  FROM delete_audit_log
-                 WHERE outcome != 'deleted'
+                 WHERE outcome != 'deleted' AND (?2 IS NULL OR device_id=?2)
                  ORDER BY id DESC
                  LIMIT ?1",
             )?;
             let mut out = Vec::new();
-            for row in stmt.query_map(params![limit as i64], |r| {
+            for row in stmt.query_map(params![limit as i64, device], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
             })? {
                 out.push(row?);
@@ -839,66 +902,66 @@ pub struct ScopedDedupeLookup {
 
 impl DedupeLookup for ScopedDedupeLookup {
     fn is_source_synced(&self, source_identity: &str) -> Result<bool, SortError> {
-        self.store
-            .is_source_synced_for_device(&self.device_id, source_identity)
-            .map_err(|e| SortError::Index(e.to_string()))
-    }
-
-    fn find_by_hash(&self, digest: &Blake3Digest) -> Result<Option<String>, SortError> {
-        self.store
-            .with_conn(|conn| {
-                conn.query_row(
-                    "SELECT canonical_rel_path FROM content_blobs
-                     WHERE blake3_hash = ?1 AND dest_root = ?2",
-                    params![digest.0.as_slice(), &self.dest_root],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(StoreError::from)
-            })
-            .map_err(|e| SortError::Index(e.to_string()))
-    }
-
-    fn path_occupied_by_other(
-        &self,
-        rel_path: &str,
-        candidate_hash: Option<&Blake3Digest>,
-    ) -> Result<bool, SortError> {
-        let existing_db_hash: Option<Vec<u8>> = self
+        let record = self
             .store
             .with_conn(|conn| {
                 conn.query_row(
-                    "SELECT blake3_hash FROM content_blobs
-                     WHERE dest_root = ?1 AND canonical_rel_path = ?2
-                     LIMIT 1",
-                    params![&self.dest_root, rel_path],
-                    |r| r.get(0),
+                    "SELECT l.canonical_rel_path,f.pc_blake3,f.size_bytes,l.modified_ns
+                 FROM file_transfers f JOIN sync_sessions s USING(session_id)
+                 JOIN blob_locations l ON l.dest_root=s.dest_root AND l.blake3_hash=f.pc_blake3
+                 WHERE f.device_id=?1 AND f.source_identity=?2 AND s.dest_root=?3
+                 AND f.state IN ('committed','deduplicated','deleted')
+                 ORDER BY f.id DESC LIMIT 1",
+                    params![&self.device_id, source_identity, &self.dest_root],
+                    |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, Vec<u8>>(1)?,
+                            r.get::<_, i64>(2)? as u64,
+                            r.get::<_, Option<i64>>(3)?,
+                        ))
+                    },
                 )
                 .optional()
                 .map_err(StoreError::from)
             })
             .map_err(|e| SortError::Index(e.to_string()))?;
+        Ok(record.is_some_and(|(rel, hash, size, stamp)| {
+            local_copy_matches(&self.dest_root, &rel, &hash, size, stamp)
+        }))
+    }
 
-        if let Some(raw) = existing_db_hash {
-            return Ok(match candidate_hash {
-                Some(cand) => raw.as_slice() != cand.0.as_slice(),
-                None => true,
-            });
-        }
+    fn find_by_hash(&self, digest: &Blake3Digest) -> Result<Option<String>, SortError> {
+        let record = self
+            .store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT l.canonical_rel_path,b.size_bytes FROM blob_locations l
+                 JOIN content_blobs b USING(blake3_hash)
+                 WHERE l.blake3_hash=?1 AND l.dest_root=?2",
+                    params![digest.0.as_slice(), &self.dest_root],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)),
+                )
+                .optional()
+                .map_err(StoreError::from)
+            })
+            .map_err(|e| SortError::Index(e.to_string()))?;
+        Ok(record.and_then(|(rel, size)| {
+            local_copy_matches(&self.dest_root, &rel, &digest.0, size, None).then_some(rel)
+        }))
+    }
 
-        // Also guard against pre-existing unmanaged files already on disk at `dest_root/rel_path`.
-        let abs =
-            Path::new(&self.dest_root).join(rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
-        if abs.exists() {
-            return Ok(match candidate_hash {
-                None => true,
-                Some(cand) => match usb_sync_sorter::hash_file_blake3(&abs) {
-                    Ok((disk_hash, _)) => disk_hash != *cand,
-                    Err(_) => true,
-                },
-            });
+    fn path_occupied_by_other(
+        &self,
+        rel_path: &str,
+        _candidate_hash: Option<&Blake3Digest>,
+    ) -> Result<bool, SortError> {
+        let path = to_fs_path(&join_rel_path(Path::new(&self.dest_root), rel_path));
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(SortError::Index(format!("{}: {e}", path.display()))),
         }
-        Ok(false)
     }
 }
 

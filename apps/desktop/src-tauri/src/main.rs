@@ -39,6 +39,7 @@ const PREVIEW_CACHE_SUBDIR: &str = "usb-sync-preview";
 const THUMB_CACHE_SUBDIR: &str = "usb-sync-thumbs";
 
 struct AppState {
+    completed_destination: Mutex<Option<(String, PathBuf)>>,
     store: StateStore,
     state_db_path: PathBuf,
     preview_dir: Arc<Mutex<Option<PathBuf>>>,
@@ -78,23 +79,35 @@ impl AppState {
 }
 
 struct TransferActiveGuard {
+    active: Arc<Mutex<Option<CancellationToken>>>,
+    token: CancellationToken,
     transfer_flag: Arc<AtomicBool>,
     cancel_bg_flag: Arc<AtomicBool>,
     bg_token: Arc<Mutex<CancellationToken>>,
 }
 
 impl TransferActiveGuard {
-    fn acquire(state: &AppState) -> Self {
+    fn acquire(state: &AppState) -> Result<Self, String> {
+        // Reserve before opening a device. A rejected second request must never
+        // resume background I/O or clear the first request's cancellation slot.
+        let mut active = state.active_cancel.lock().map_err(|_| "lock poisoned")?;
+        if active.is_some() {
+            return Err("A sync transfer is already running.".to_string());
+        }
+        let token = CancellationToken::new();
+        *active = Some(token.clone());
         state.transfer_in_progress.store(true, Ordering::SeqCst);
         state.cancel_background_io.store(true, Ordering::SeqCst);
         if let Ok(guard) = state.bg_cancel_token.lock() {
             guard.cancel();
         }
-        Self {
+        Ok(Self {
+            active: Arc::clone(&state.active_cancel),
+            token,
             transfer_flag: Arc::clone(&state.transfer_in_progress),
             cancel_bg_flag: Arc::clone(&state.cancel_background_io),
             bg_token: Arc::clone(&state.bg_cancel_token),
-        }
+        })
     }
 }
 
@@ -105,6 +118,9 @@ impl Drop for TransferActiveGuard {
         }
         self.cancel_bg_flag.store(false, Ordering::SeqCst);
         self.transfer_flag.store(false, Ordering::SeqCst);
+        if let Ok(mut active) = self.active.lock() {
+            *active = None;
+        }
     }
 }
 
@@ -168,6 +184,7 @@ fn decode_photo_to_jpeg(
 
 #[derive(Debug, Clone, Deserialize)]
 struct SyncOptionsRequest {
+    reviewed_ids: Option<HashSet<String>>,
     dest: String,
     device_id: Option<String>,
     /// `"copy"` (default) or `"cut"`
@@ -281,8 +298,11 @@ fn resolve_thumb_dir(app: &AppHandle) -> PathBuf {
         .join(THUMB_CACHE_SUBDIR)
 }
 
-fn cache_key_for_entry(file_id: &str, entry: &RemoteEntry) -> String {
-    let raw = format!("{file_id}:{}", entry.modified_at_epoch.unwrap_or(0));
+fn cache_key_for_entry(device_id: &str, file_id: &str, entry: &RemoteEntry) -> String {
+    let raw = format!(
+        "{device_id:?}:{file_id}:{}",
+        entry.modified_at_epoch.unwrap_or(0)
+    );
     blake3::hash(raw.as_bytes()).to_hex().to_string()
 }
 
@@ -601,7 +621,8 @@ async fn list_device_files(
     scan_res.map_err(|e| e.to_string())?;
 
     let dest_root_str = dest
-        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
         .unwrap_or_else(|| default_dest_root().display().to_string());
     let lookup = state
         .store
@@ -686,7 +707,7 @@ async fn get_fast_thumbnail(
 
     let thumb_root = resolve_thumb_dir(&app);
     std::fs::create_dir_all(&thumb_root).map_err(|e| e.to_string())?;
-    let key = cache_key_for_entry(&file_id, &entry);
+    let key = cache_key_for_entry(&device.id.0, &file_id, &entry);
     let fast_path = thumb_root.join(format!("{key}_mtp.jpg"));
     if fast_path.exists() {
         return Ok(Some(fast_path.display().to_string()));
@@ -746,7 +767,7 @@ async fn get_hq_thumbnail(
 
     let thumb_root = resolve_thumb_dir(&app);
     std::fs::create_dir_all(&thumb_root).map_err(|e| e.to_string())?;
-    let key = cache_key_for_entry(&file_id, &entry);
+    let key = cache_key_for_entry(&device.id.0, &file_id, &entry);
     let hq_path = thumb_root.join(format!("{key}_480.jpg"));
     if hq_path.exists() {
         return Ok(HqThumbnailResponse {
@@ -908,7 +929,7 @@ async fn get_hover_preview(
         *slot = Some(preview_root.clone());
     }
     std::fs::create_dir_all(&preview_root).map_err(|e| e.to_string())?;
-    let key = cache_key_for_entry(&file_id, &entry);
+    let key = cache_key_for_entry(&device.id.0, &file_id, &entry);
 
     if mime_kind == "video" || mime_kind == "pdf" {
         let max_bytes = if mime_kind == "pdf" {
@@ -1197,7 +1218,7 @@ async fn get_file_preview(
         .unwrap_or_else(|| "bin".to_string());
     // Share the same `{file_id:mtime}.{ext}` key with `get_hover_preview` so clicking
     // an already-hovered PDF/video opens instantaneously with zero second USB pull.
-    let key_hash = cache_key_for_entry(&file_id, &entry);
+    let key_hash = cache_key_for_entry(&device.id.0, &file_id, &entry);
     let is_heic = is_heic_ext(&entry.file_name);
     let cache_path = preview_root.join(format!("{key_hash}.{ext}"));
     let heic_jpg_path = preview_root.join(format!("{key_hash}_modal.jpg"));
@@ -1344,17 +1365,15 @@ async fn run_dry_run(
     state: State<'_, AppState>,
     request: SyncOptionsRequest,
 ) -> Result<DryRunResponse, String> {
-    if state.transfer_in_progress.load(Ordering::Acquire) {
-        return Err("Transfer in progress — wait for it to finish before scanning.".to_string());
-    }
+    let transfer_guard = TransferActiveGuard::acquire(&state)?;
     let manager = build_manager(&state, request.transport.as_deref());
     let (_desc, transport) = resolve_transport(&manager, request.device_id.as_deref()).await?;
     let cfg = build_engine_config(&request, state.state_db_path.clone(), true);
     let report = SyncEngine::new(state.store.clone(), cfg)
-        .run(transport.clone(), None, CancellationToken::new())
-        .await
-        .map_err(|e| e.to_string())?;
+        .run(transport.clone(), None, transfer_guard.token.clone())
+        .await;
     let _ = transport.close().await;
+    let report = report.map_err(|e| e.to_string())?;
     let tree_text = report.plan.render_before_after_tree();
     let categories = summarize_categories(&report);
     Ok(DryRunResponse {
@@ -1378,14 +1397,31 @@ async fn start_sync(
         );
     }
 
-    let _transfer_guard = TransferActiveGuard::acquire(&state);
+    let transfer_guard = TransferActiveGuard::acquire(&state)?;
     let manager = build_manager(&state, request.transport.as_deref());
     let (desc, transport) = resolve_transport(&manager, request.device_id.as_deref()).await?;
     if is_cut && desc.device_kind.as_deref() == Some("iphone_ptp") {
+        let _ = transport.close().await;
         return Err("Cut mode is not supported on iPhone PTP — switch to Copy mode.".to_string());
     }
-    let cfg = build_engine_config(&request, state.state_db_path.clone(), false);
-    execute_sync_with_progress(app, state, transport, cfg, None, None).await
+    if request.device_id.as_deref() != Some(desc.id.0.as_str())
+        || request.reviewed_ids.as_ref().is_none_or(HashSet::is_empty)
+    {
+        let _ = transport.close().await;
+        return Err("Review the device and files in a new dry run before starting.".into());
+    }
+    let mut cfg = build_engine_config(&request, state.state_db_path.clone(), false);
+    cfg.selected_source_identities = request.reviewed_ids;
+    execute_sync_with_progress(
+        app,
+        state,
+        transport,
+        cfg,
+        None,
+        None,
+        transfer_guard.token.clone(),
+    )
+    .await
 }
 
 fn lookup_cached_selected_entries(
@@ -1471,7 +1507,7 @@ async fn transfer_selected_files(
         return Err("Cut mode is not supported on iPhone PTP — switch to Copy mode.".to_string());
     }
 
-    let _transfer_guard = TransferActiveGuard::acquire(&state);
+    let transfer_guard = TransferActiveGuard::acquire(&state)?;
     let total_files = selected_entries.len() as u64;
     let total_bytes: u64 = selected_entries.iter().map(|e| e.size_bytes).sum();
     let copying_label = selected_entries
@@ -1547,6 +1583,7 @@ async fn transfer_selected_files(
         cfg,
         Some(selected_entries),
         Some(copying_label),
+        transfer_guard.token.clone(),
     )
     .await
 }
@@ -1558,16 +1595,8 @@ async fn execute_sync_with_progress(
     cfg: EngineConfig,
     pre_discovered: Option<Vec<RemoteEntry>>,
     initial_copy_label: Option<String>,
+    cancel: CancellationToken,
 ) -> Result<SyncReport, String> {
-    let cancel = CancellationToken::new();
-    {
-        let mut slot = state.active_cancel.lock().map_err(|_| "lock poisoned")?;
-        if slot.is_some() {
-            return Err("A sync transfer is already running.".to_string());
-        }
-        *slot = Some(cancel.clone());
-    }
-
     let (ev_tx, mut ev_rx) = mpsc::channel::<SyncEvent>(256);
     let app_ev = app.clone();
     let dest_root_ev = cfg.dest_root.clone();
@@ -1824,6 +1853,7 @@ async fn execute_sync_with_progress(
         }
     });
 
+    let destination = cfg.dest_root.clone();
     let engine = SyncEngine::new(state.store.clone(), cfg);
     let res = if let Some(cached_entries) = pre_discovered {
         engine
@@ -1835,10 +1865,15 @@ async fn execute_sync_with_progress(
     let _ = relay.await;
     let _ = transport.close().await;
 
-    if let Ok(mut slot) = state.active_cancel.lock() {
-        *slot = None;
+    if let Ok(report) = &res {
+        if matches!(report.status.as_str(), "completed" | "paused") && report.files_failed == 0 {
+            *state
+                .completed_destination
+                .lock()
+                .map_err(|_| "Destination unavailable")? =
+                Some((report.session_id.clone(), destination));
+        }
     }
-
     if let Err(ref err) = res {
         let _ = app.emit(
             "sync-error",
@@ -1887,6 +1922,37 @@ fn build_progress(
         current_file: current_file.to_string(),
         message,
     }
+}
+
+// Accept only the session identifier. The webview cannot supply a path or program.
+fn transfer_folder(record: Option<(String, PathBuf)>, session_id: &str) -> Result<PathBuf, String> {
+    let (_, destination) = record
+        .filter(|(id, _)| id == session_id)
+        .ok_or("No completed transfer for this session.")?;
+    if !destination.is_dir() {
+        return Err(
+            "The destination folder is unavailable. Check that the drive is connected.".into(),
+        );
+    }
+    std::path::absolute(destination).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn open_transfer_folder(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<(), String> {
+    let record = state
+        .completed_destination
+        .lock()
+        .map_err(|_| "Destination unavailable")?
+        .clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let folder = transfer_folder(record, &session_id)?;
+        tauri_plugin_opener::open_path(folder, None::<&str>).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1998,6 +2064,7 @@ fn main() {
     let w_pause = Arc::clone(&transfer_in_progress);
 
     let app_state = AppState {
+        completed_destination: Mutex::new(None),
         store: store.clone(),
         state_db_path: state_db_path.clone(),
         preview_dir,
@@ -2034,6 +2101,7 @@ fn main() {
             start_sync,
             transfer_selected_files,
             cancel_sync,
+            open_transfer_folder,
             get_history,
             toggle_autostart,
         ])
@@ -2100,4 +2168,49 @@ fn main() {
             cleanup_preview_dir(&preview_dir_exit);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explorer_only_accepts_completed_directory() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let entry = || Some(("finished".to_string(), root.clone()));
+        assert_eq!(transfer_folder(entry(), "finished").unwrap(), root);
+        assert!(transfer_folder(entry(), "stale").is_err());
+        assert!(transfer_folder(None, "finished").is_err());
+        assert!(
+            transfer_folder(
+                Some(("finished".into(), root.join("Cargo.toml"))),
+                "finished"
+            )
+            .is_err()
+        );
+        assert!(
+            transfer_folder(
+                Some(("finished".into(), root.join("absent-fixture"))),
+                "finished"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn preview_keys_are_unique_per_phone() {
+        let entry = RemoteEntry {
+            storage_id: "primary".into(),
+            logical_rel_path: "DCIM/a.jpg".into(),
+            backend_handle: "1".into(),
+            file_name: "a.jpg".into(),
+            size_bytes: 5,
+            modified_at_epoch: Some(1_700_000_000),
+            mime_hint: None,
+        };
+        assert_ne!(
+            cache_key_for_entry("phoneA", "a", &entry),
+            cache_key_for_entry("phoneB", "a", &entry)
+        );
+    }
 }

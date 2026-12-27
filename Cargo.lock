@@ -4479,7 +4479,7 @@ dependencies = [
 
 [[package]]
 name = "usb-sync-cli"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -4499,7 +4499,7 @@ dependencies = [
 
 [[package]]
 name = "usb-sync-core"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "blake3",
@@ -4521,7 +4521,7 @@ dependencies = [
 
 [[package]]
 name = "usb-sync-desktop"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "blake3",
  "image",
@@ -4545,7 +4545,7 @@ dependencies = [
 
 [[package]]
 name = "usb-sync-sorter"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "blake3",
  "hex",
@@ -4560,7 +4560,7 @@ dependencies = [
 
 [[package]]
 name = "usb-sync-watcher"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "jiff",

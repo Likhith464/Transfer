@@ -74,3 +74,40 @@ fn recovers_stale_running_session_and_rejects_mismatched_delete_audit() {
             .is_err()
     );
 }
+
+#[test]
+fn migration_preserves_v1_library_across_reopens() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("v1.db");
+    let dev = sample_device();
+    let store = StateStore::open(&path).unwrap();
+    store.upsert_device(&dev).unwrap();
+    drop(store);
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch("DROP TABLE blob_locations; DELETE FROM schema_migrations WHERE version=2;
+            INSERT INTO content_blobs VALUES(zeroblob(32),5,'photos/a.jpg','library','photo','unsorted',NULL,'adb:DEV1',42,43);").unwrap();
+    }
+    for _ in 0..2 {
+        let store = StateStore::open(&path).unwrap();
+        let blobs = store.list_blobs_for_dest("library").unwrap();
+        assert_eq!(blobs.len(), 1);
+        assert_eq!(blobs[0].canonical_rel_path, "photos/a.jpg");
+        assert_eq!(blobs[0].size_bytes, 5);
+    }
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(
+        conn.query_row("SELECT last_verified_at FROM blob_locations", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        43
+    );
+    assert_eq!(
+        conn.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| r
+            .get::<_, i64>(
+            0
+        ))
+        .unwrap(),
+        0
+    );
+}

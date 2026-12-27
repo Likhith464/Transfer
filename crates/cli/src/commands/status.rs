@@ -16,7 +16,7 @@ pub fn run(state_db: &Path, device: Option<&str>, limit: usize, json: bool) -> R
     let store = StateStore::open(state_db)?;
     let sessions = store.list_sessions(device, limit)?;
     let pending = store.list_incomplete_transfers(device)?;
-    let audit_failures = store.find_delete_audit_failures(10)?;
+    let audit_failures = store.delete_audit_failures_for_device(device, 10)?;
     let incomplete_bytes: u64 = pending.iter().map(|p| p.bytes_transferred).sum();
 
     if json {

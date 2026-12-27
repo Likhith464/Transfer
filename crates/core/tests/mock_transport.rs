@@ -24,6 +24,9 @@ struct MockDevice {
     fail_after_bytes: Mutex<Option<usize>>,
     /// Optional bit-flip during `compute_source_blake3` to verify Cut refuses deletion.
     corrupt_source_verify: Mutex<bool>,
+    offsets: Mutex<Vec<u64>>,
+    cancel_on_verify: Mutex<bool>,
+    short_write: Mutex<bool>,
     resume: ResumeCapability,
 }
 
@@ -105,6 +108,7 @@ impl DeviceTransport for MockDevice {
             .cloned()
             .ok_or_else(|| TransportError::RemoteNotFound(entry.logical_rel_path.clone()))?;
 
+        self.offsets.lock().unwrap().push(resume_offset);
         let fail_cap = self.fail_after_bytes.lock().unwrap().take();
         let start = if self.resume == ResumeCapability::ExactByteOffset {
             resume_offset as usize
@@ -130,6 +134,9 @@ impl DeviceTransport for MockDevice {
         };
         file.write_all(&data[start..end])?;
         file.flush()?;
+        if *self.short_write.lock().unwrap() {
+            file.set_len(1)?;
+        }
 
         if fail_cap.is_some() && end < data.len() {
             return Err(TransportError::Disconnected(
@@ -160,6 +167,9 @@ impl DeviceTransport for MockDevice {
             .ok_or_else(|| TransportError::RemoteNotFound(entry.logical_rel_path.clone()))?;
         if *self.corrupt_source_verify.lock().unwrap() && !data.is_empty() {
             data[0] ^= 0xFF;
+        }
+        if *self.cancel_on_verify.lock().unwrap() {
+            _cancel.cancel();
         }
         Ok(*blake3::hash(&data).as_bytes())
     }
@@ -202,6 +212,9 @@ fn make_mock(files: HashMap<String, Vec<u8>>) -> Arc<MockDevice> {
         verify_calls: Mutex::new(0),
         fail_after_bytes: Mutex::new(None),
         corrupt_source_verify: Mutex::new(false),
+        offsets: Mutex::new(Vec::new()),
+        cancel_on_verify: Mutex::new(false),
+        short_write: Mutex::new(false),
         resume: ResumeCapability::ExactByteOffset,
     })
 }
@@ -310,6 +323,12 @@ async fn cut_mode_preserves_source_on_hash_mismatch_and_deletes_on_match() {
     assert!(dev.deleted.lock().unwrap().is_empty());
     assert_eq!(dev.files.lock().unwrap().len(), 1);
     assert!(!store.find_delete_audit_failures(10).unwrap().is_empty());
+    assert!(
+        store
+            .delete_audit_failures_for_device(Some("unrelated-device"), 10)
+            .unwrap()
+            .is_empty()
+    );
 
     // Now clear the simulated source read corruption and add a second file.
     // Run 2 safely retries the previously-failed item (now verified clean) AND cuts the new file.
@@ -377,6 +396,9 @@ async fn ptp_mode_restricts_scope_and_copy_mode_is_strictly_read_only() {
         verify_calls: Mutex::new(0),
         fail_after_bytes: Mutex::new(None),
         corrupt_source_verify: Mutex::new(false),
+        offsets: Mutex::new(Vec::new()),
+        cancel_on_verify: Mutex::new(false),
+        short_write: Mutex::new(false),
         resume: ResumeCapability::PerFileRestart,
     });
 
@@ -597,3 +619,198 @@ async fn run_with_entries_bypasses_scan_and_reports_exact_counts() {
 // Keep unused import guard clean
 #[allow(dead_code)]
 fn _assert_provider_is_object_safe(_: Arc<dyn TransportProvider>) {}
+
+fn setup_case(dir: &Path) -> (StateStore, EngineConfig, Arc<MockDevice>) {
+    let mut cfg = EngineConfig::new(dir.join("A"));
+    cfg.staging_dir = dir.join("staging");
+    cfg.free_space_override = Some(u64::MAX);
+    let dev = make_mock(HashMap::from([(
+        "DCIM/Camera/IMG_20261227_100000.jpg".into(),
+        b"photo".to_vec(),
+    )]));
+    (StateStore::open_in_memory().unwrap(), cfg, dev)
+}
+
+async fn run_case(
+    store: &StateStore,
+    cfg: &EngineConfig,
+    dev: &Arc<MockDevice>,
+) -> usb_sync_core::engine::SyncReport {
+    SyncEngine::new(store.clone(), cfg.clone())
+        .run(dev.clone(), None, CancellationToken::new())
+        .await
+        .unwrap()
+}
+
+fn backup_path(store: &StateStore, cfg: &EngineConfig) -> std::path::PathBuf {
+    let blobs = store
+        .list_blobs_for_dest(&cfg.dest_root.display().to_string())
+        .unwrap();
+    assert_eq!(blobs.len(), 1);
+    cfg.dest_root.join(&blobs[0].canonical_rel_path)
+}
+
+#[tokio::test]
+async fn libraries_are_independent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (store, mut cfg, dev) = setup_case(tmp.path());
+    for name in ["A", "B"] {
+        cfg.dest_root = tmp.path().join(name);
+        assert_eq!(run_case(&store, &cfg, &dev).await.files_copied, 1);
+        assert_eq!(std::fs::read(backup_path(&store, &cfg)).unwrap(), b"photo");
+        assert_eq!(
+            run_case(&store, &cfg, &dev)
+                .await
+                .plan
+                .summary
+                .skipped_already_synced,
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn missing_copy_is_restored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (store, cfg, dev) = setup_case(tmp.path());
+    run_case(&store, &cfg, &dev).await;
+    let path = backup_path(&store, &cfg);
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(run_case(&store, &cfg, &dev).await.files_copied, 1);
+    assert_eq!(std::fs::read(path).unwrap(), b"photo");
+}
+
+#[tokio::test]
+async fn same_size_replacement_is_preserved_and_backup_repaired() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (store, cfg, dev) = setup_case(tmp.path());
+    run_case(&store, &cfg, &dev).await;
+    let path = backup_path(&store, &cfg);
+    std::fs::write(&path, b"other").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1700000000))
+        .unwrap();
+    assert_eq!(run_case(&store, &cfg, &dev).await.files_copied, 1);
+    assert_eq!(std::fs::read(path).unwrap(), b"other");
+    assert_eq!(std::fs::read(backup_path(&store, &cfg)).unwrap(), b"photo");
+}
+
+#[tokio::test]
+async fn stale_hash_hit_never_discards_a_new_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (store, cfg, dev) = setup_case(tmp.path());
+    run_case(&store, &cfg, &dev).await;
+    std::fs::remove_file(backup_path(&store, &cfg)).unwrap();
+    *dev.files.lock().unwrap() = HashMap::from([("DCIM/Camera/new.jpg".into(), b"photo".to_vec())]);
+    assert_eq!(run_case(&store, &cfg, &dev).await.files_copied, 1);
+    assert_eq!(std::fs::read(backup_path(&store, &cfg)).unwrap(), b"photo");
+}
+
+#[tokio::test]
+async fn disconnect_resumes_exact_bytes_only_in_original_library() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (store, mut cfg, dev) = setup_case(tmp.path());
+    *dev.fail_after_bytes.lock().unwrap() = Some(2);
+    assert_eq!(run_case(&store, &cfg, &dev).await.status, "interrupted");
+    cfg.dest_root = tmp.path().join("B");
+    run_case(&store, &cfg, &dev).await;
+    cfg.dest_root = tmp.path().join("A");
+    run_case(&store, &cfg, &dev).await;
+    assert_eq!(*dev.offsets.lock().unwrap(), vec![0, 0, 2]);
+    assert!(store.list_incomplete_transfers(None).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn cancel_at_verification_boundary_keeps_phone_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (store, mut cfg, dev) = setup_case(tmp.path());
+    cfg.transfer_mode = TransferMode::Cut;
+    *dev.cancel_on_verify.lock().unwrap() = true;
+    let report = run_case(&store, &cfg, &dev).await;
+    assert!(dev.deleted.lock().unwrap().is_empty());
+    assert_eq!(report.status, "interrupted");
+}
+
+#[tokio::test]
+async fn short_staging_write_cannot_count_as_success() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (store, cfg, dev) = setup_case(tmp.path());
+    *dev.short_write.lock().unwrap() = true;
+    let report = run_case(&store, &cfg, &dev).await;
+    assert_eq!(report.files_failed, 1);
+    assert_eq!(report.files_copied, 0);
+}
+
+#[tokio::test]
+async fn limit_does_not_mask_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (store, mut cfg, dev) = setup_case(tmp.path());
+    dev.files
+        .lock()
+        .unwrap()
+        .insert("DCIM/Camera/next.jpg".into(), b"second".to_vec());
+    cfg.max_files = Some(1);
+    cfg.transfer_mode = TransferMode::Cut;
+    *dev.corrupt_source_verify.lock().unwrap() = true;
+    assert_eq!(
+        run_case(&store, &cfg, &dev).await.status,
+        "completed_with_errors"
+    );
+}
+
+#[test]
+fn final_publish_never_replaces_late_arrival() {
+    let tmp = tempfile::tempdir().unwrap();
+    let part = tmp.path().join("new.part");
+    let dest = tmp.path().join("target.jpg");
+    std::fs::write(&part, b"new").unwrap();
+    std::fs::write(&dest, b"existing").unwrap();
+    let result = usb_sync_core::engine::staging::atomic_commit_staged_file(&part, &dest);
+    assert_eq!(std::fs::read(&dest).unwrap(), b"existing");
+    assert!(result.is_err());
+    assert_eq!(std::fs::read(&part).unwrap(), b"new");
+}
+
+#[tokio::test]
+async fn copy_after_cancelled_cut_rechecks_disk_and_never_deletes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (store, mut cfg, dev) = setup_case(tmp.path());
+    cfg.transfer_mode = TransferMode::Cut;
+    *dev.cancel_on_verify.lock().unwrap() = true;
+    assert_eq!(run_case(&store, &cfg, &dev).await.status, "interrupted");
+    std::fs::remove_file(backup_path(&store, &cfg)).unwrap();
+    cfg.transfer_mode = TransferMode::Copy;
+    assert_eq!(run_case(&store, &cfg, &dev).await.files_copied, 1);
+    assert_eq!(std::fs::read(backup_path(&store, &cfg)).unwrap(), b"photo");
+    assert!(dev.deleted.lock().unwrap().is_empty());
+    assert!(store.list_incomplete_transfers(None).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn cut_after_preview_excludes_new_arrivals() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (store, mut cfg, dev) = setup_case(tmp.path());
+    cfg.transfer_mode = TransferMode::Cut;
+    cfg.dry_run = true;
+    let preview = run_case(&store, &cfg, &dev).await;
+    cfg.selected_source_identities = Some(
+        preview
+            .plan
+            .items
+            .into_iter()
+            .map(|i| i.source_identity)
+            .collect(),
+    );
+    cfg.dry_run = false;
+    let extra = "DCIM/Camera/extra.jpg";
+    dev.files
+        .lock()
+        .unwrap()
+        .insert(extra.into(), b"extra".to_vec());
+    let report = run_case(&store, &cfg, &dev).await;
+    assert_eq!(report.files_deleted, 1);
+    assert!(!dev.deleted.lock().unwrap().contains(extra));
+}

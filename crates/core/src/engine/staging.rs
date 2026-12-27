@@ -67,6 +67,39 @@ pub fn fsync_file(path: &Path) -> Result<(), SyncError> {
     })
 }
 
+/// Publish without replacing a file created after collision planning.
+#[cfg(windows)]
+fn publish(src: &Path, dst: &Path) -> std::io::Result<()> {
+    use widestring::U16CString;
+    use windows::{
+        Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW},
+        core::PCWSTR,
+    };
+    let wide = |p: &Path| {
+        U16CString::from_os_str(p.as_os_str())
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid path"))
+    };
+    let from = wide(src)?;
+    let to = wide(dst)?;
+    // SAFETY: both NUL-terminated buffers outlive this synchronous call.
+    // REPLACE_EXISTING and COPY_ALLOWED are deliberately absent.
+    unsafe {
+        MoveFileExW(
+            PCWSTR(from.as_ptr()),
+            PCWSTR(to.as_ptr()),
+            MOVEFILE_WRITE_THROUGH,
+        )
+    }
+    .map_err(|err| std::io::Error::from_raw_os_error(err.code().0 & 0xffff))
+}
+
+#[cfg(not(windows))]
+fn publish(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::hard_link(src, dst)?;
+    let _ = fs::remove_file(src);
+    Ok(())
+}
+
 /// Atomically moves a fsynced `.part` file to `dest_abs`.
 /// Falls back to copy-to-sibling + fsync + rename + remove if staging and destination
 /// sit on different volumes (e.g. `%LOCALAPPDATA%` on `C:` and library on `D:`).
@@ -77,19 +110,19 @@ pub fn atomic_commit_staged_file(part_path: &Path, dest_abs: &Path) -> Result<()
     let src = to_fs_path(part_path);
     let dst = to_fs_path(dest_abs);
 
-    if fs::rename(&src, &dst).is_ok() {
-        return Ok(());
+    match publish(&src, &dst) {
+        Ok(()) => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {}
+        Err(source) => {
+            return Err(SyncError::Io {
+                path: dest_abs.display().to_string(),
+                source,
+            });
+        }
     }
 
-    // Cross-volume fallback: write to a hidden temp file in destination directory, fsync, then rename.
-    let tmp_name = format!(
-        ".{}.tmp-{}",
-        dest_abs
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "file".to_string()),
-        uuid::Uuid::new_v4()
-    );
+    // Keep the temporary name short even when the destination already uses 255 characters.
+    let tmp_name = format!(".transfer-{}.tmp", uuid::Uuid::new_v4());
     let sibling_tmp = dest_abs.with_file_name(tmp_name);
     let sibling_fs = to_fs_path(&sibling_tmp);
 
@@ -97,7 +130,7 @@ pub fn atomic_commit_staged_file(part_path: &Path, dest_abs: &Path) -> Result<()
         path: part_path.display().to_string(),
         source,
     })?;
-    let mut writer = File::create(&sibling_fs).map_err(|source| SyncError::Io {
+    let mut writer = File::create_new(&sibling_fs).map_err(|source| SyncError::Io {
         path: sibling_tmp.display().to_string(),
         source,
     })?;
@@ -125,7 +158,7 @@ pub fn atomic_commit_staged_file(part_path: &Path, dest_abs: &Path) -> Result<()
         return Err(err);
     }
 
-    fs::rename(&sibling_fs, &dst).map_err(|source| {
+    publish(&sibling_fs, &dst).map_err(|source| {
         let _ = fs::remove_file(&sibling_fs);
         SyncError::Io {
             path: dest_abs.display().to_string(),

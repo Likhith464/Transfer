@@ -174,11 +174,16 @@ impl WatcherDaemon {
             let preview = inspect_device_preview(
                 transport,
                 &self.store,
+                &self.config.dest_root,
                 self.config.include_whatsapp_sent,
                 self.config.preview_timeout,
                 cancel.clone(),
             )
             .await;
+
+            if cancel.is_cancelled() {
+                break;
+            }
 
             // Suppress toast if phone is still locked and exposes zero storage volumes;
             // reset tracker so the next ready event retries once unlocked.

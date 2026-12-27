@@ -102,6 +102,16 @@ pub async fn run(
             .run(transport.clone(), None, cancel.clone())
             .await?;
         print_sync_report(&preview);
+        // A second scan must never expand an interactively approved Cut.
+        cfg.selected_source_identities = Some(
+            preview
+                .plan
+                .items
+                .iter()
+                .filter(|item| item.action == usb_sync_sorter::PlannedAction::Copy)
+                .map(|item| item.source_identity.clone())
+                .collect(),
+        );
         if preview.plan.summary.to_copy == 0 {
             return Ok(());
         }
@@ -164,6 +174,14 @@ pub async fn run(
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         print_sync_report(&report);
+    }
+
+    if report.files_failed > 0 || !matches!(report.status.as_str(), "completed" | "paused") {
+        bail!(
+            "Sync {} ({} failed files)",
+            report.status,
+            report.files_failed
+        );
     }
     Ok(())
 }

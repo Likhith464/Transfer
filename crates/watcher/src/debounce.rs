@@ -48,13 +48,17 @@ impl TransitionTracker {
         let dev = &ev.device;
         let serial_norm = dev.serial_or_hw_id.trim().to_ascii_lowercase();
 
-        if dev.auth_state == AuthState::Disconnected {
-            self.by_device.remove(&dev.id.0);
-            if dev.transport == TransportKind::Adb && !serial_norm.is_empty() {
-                self.active_adb_serials.remove(&serial_norm);
-            }
-            return NotifyDecision::Ignore;
+        // Losing authorization must release the serial for a usable MTP connection.
+        // Retain disconnected state so a cable flap preserves last_notified_at.
+        if dev.auth_state != AuthState::Ready && dev.transport == TransportKind::Adb {
+            self.active_adb_serials.remove(&serial_norm);
         }
+        self.by_device.retain(|_, state| {
+            state.auth != AuthState::Disconnected
+                || state
+                    .last_notified_at
+                    .is_some_and(|ts| ev.timestamp_epoch.saturating_sub(ts) < self.cooldown_secs)
+        });
 
         // Ignore unauthorized / authorizing / offline until user grants permission on phone.
         if dev.auth_state != AuthState::Ready {

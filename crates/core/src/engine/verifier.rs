@@ -66,11 +66,17 @@ pub async fn verify_and_mint_delete_token(
         });
     }
 
+    if cancel.is_cancelled() {
+        return Err(SyncError::Cancelled);
+    }
     // 2. Mark state as verifying_source and independently stream-hash the phone file.
     store.mark_verifying_source(ctx.transfer_id)?;
     let source_raw = transport
-        .compute_source_blake3(ctx.entry, progress, cancel)
+        .compute_source_blake3(ctx.entry, progress, cancel.clone())
         .await?;
+    if cancel.is_cancelled() {
+        return Err(SyncError::Cancelled);
+    }
     let source_digest = Blake3Digest(source_raw);
 
     // 3. Enforce exact digest equality.

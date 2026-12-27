@@ -24,3 +24,6 @@ desktop.ini
 
 # Test fixture needed by sorter tests
 !test_fixtures/**/*.db
+
+# Local distribution archives
+/Transfer*.zip

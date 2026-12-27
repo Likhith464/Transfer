@@ -88,8 +88,7 @@ impl SyncEngine {
         cancel: CancellationToken,
         pre_discovered: Option<Vec<RemoteEntry>>,
     ) -> Result<SyncReport, SyncError> {
-        let is_fast_cached = pre_discovered.is_some();
-        if !is_fast_cached {
+        if pre_discovered.is_none() && !self.config.dry_run {
             let _ = recovery::mark_stale_running_sessions(&self.store);
         }
 
@@ -305,7 +304,7 @@ impl SyncEngine {
         let mut files_failed = 0u64;
         let mut bytes_transferred = 0u64;
         let mut errors = Vec::new();
-        let mut interrupted = false;
+        let mut interrupted = cancel.is_cancelled();
 
         let session_staging_dir = self.config.staging_dir.join(&session_id);
 
@@ -323,8 +322,11 @@ impl SyncEngine {
 
             // Check if a prior interrupted session left a resumable transfer for this file.
             let prior = if self.config.resume_existing {
-                self.store
-                    .find_incomplete_for_device(&desc.id.0, source_identity)?
+                self.store.find_incomplete_for_device(
+                    &dest_root_str,
+                    &desc.id.0,
+                    source_identity,
+                )?
             } else {
                 None
             };
@@ -389,7 +391,12 @@ impl SyncEngine {
                 Err(err) => {
                     let msg = err.to_string();
                     tracing::warn!(file = %entry.logical_rel_path, error = %msg, "transfer failed");
-                    let _ = self.store.mark_failed(transfer_id, &msg);
+                    // A lost cable is resumable. Keep the state and checkpoint intact.
+                    let disconnected =
+                        matches!(err, SyncError::Transport(TransportError::Disconnected(_)));
+                    if !disconnected {
+                        self.store.mark_failed(transfer_id, &msg)?;
+                    }
                     emit(
                         &event_tx,
                         SyncEvent::FileFailed {
@@ -399,14 +406,13 @@ impl SyncEngine {
                     );
                     files_failed += 1;
                     errors.push(format!("{}: {msg}", entry.logical_rel_path));
-                    if matches!(err, SyncError::Transport(TransportError::Disconnected(_))) {
+                    if disconnected {
                         interrupted = true;
-                        break;
                     }
                 }
             }
 
-            let _ = self.store.update_session_progress(
+            self.store.update_session_progress(
                 &session_id,
                 discovered.len() as i64,
                 files_copied as i64,
@@ -414,17 +420,20 @@ impl SyncEngine {
                 files_deleted as i64,
                 files_failed as i64,
                 bytes_transferred as i64,
-            );
+            )?;
+            if interrupted {
+                break;
+            }
         }
 
         cleanup_empty_dir(&session_staging_dir);
 
         let status = if interrupted {
             "interrupted"
-        } else if limit_reached {
-            "paused"
         } else if files_failed > 0 {
             "completed_with_errors"
+        } else if limit_reached {
+            "paused"
         } else {
             "completed"
         };
@@ -433,6 +442,15 @@ impl SyncEngine {
         } else {
             Some(errors.join("; "))
         };
+        self.store.update_session_progress(
+            &session_id,
+            discovered.len() as i64,
+            files_copied as i64,
+            files_deduped as i64,
+            files_deleted as i64,
+            files_failed as i64,
+            bytes_transferred as i64,
+        )?;
         self.store.finalize_session(
             &session_id,
             &desc.id.0,
@@ -492,7 +510,9 @@ impl SyncEngine {
 
         // Recover `verifying_source` / `delete_pending` directly without re-pulling.
         if let Some(p) = prior {
-            if matches!(p.state.as_str(), "verifying_source" | "delete_pending") {
+            if self.config.transfer_mode == TransferMode::Cut
+                && matches!(p.state.as_str(), "verifying_source" | "delete_pending")
+            {
                 if let (Some(rel), Some(raw_hash)) = (p.final_rel_path.clone(), p.pc_blake3) {
                     already_committed_dest = Some((rel, Blake3Digest(raw_hash), false));
                 }
@@ -592,14 +612,24 @@ impl SyncEngine {
                     }
                 };
 
-                if pull_res.final_offset != entry.size_bytes {
+                let staged =
+                    std::fs::metadata(to_fs_path(part_path)).map_err(|source| SyncError::Io {
+                        path: part_path.display().to_string(),
+                        source,
+                    })?;
+                if !staged.is_file()
+                    || staged.len() != entry.size_bytes
+                    || pull_res.final_offset != entry.size_bytes
+                {
                     return Err(SyncError::Io {
                         path: part_path.display().to_string(),
                         source: std::io::Error::new(
                             std::io::ErrorKind::UnexpectedEof,
                             format!(
-                                "incomplete transfer: got {} bytes, expected {}",
-                                pull_res.final_offset, entry.size_bytes
+                                "incomplete transfer: reported {} bytes, staged {} bytes, expected {}",
+                                pull_res.final_offset,
+                                staged.len(),
+                                entry.size_bytes
                             ),
                         ),
                     });
@@ -639,7 +669,6 @@ impl SyncEngine {
             )?;
 
             if let Some(canonical_rel) = final_res.duplicate_of {
-                remove_if_exists(part_path);
                 self.store.commit_deduplicated(
                     transfer_id,
                     digest,
@@ -648,6 +677,7 @@ impl SyncEngine {
                     final_res.app_name.as_deref(),
                     final_res.date.as_ref(),
                 )?;
+                remove_if_exists(part_path);
                 emit(
                     event_tx,
                     SyncEvent::FileDeduplicated {
@@ -731,10 +761,13 @@ impl SyncEngine {
                         expected_pc_blake3: pc_digest,
                     },
                     noop_progress,
-                    cancel,
+                    cancel.clone(),
                 )
                 .await?;
 
+                if cancel.is_cancelled() {
+                    return Err(SyncError::Cancelled);
+                }
                 match transport.delete_file(entry, token).await {
                     Ok(()) => {
                         self.store.mark_deleted_with_audit(AuditEntry {

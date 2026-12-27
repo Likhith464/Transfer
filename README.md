@@ -2,6 +2,10 @@
 
 A fast, offline-first, zero-cloud USB file transfer, smart sorting, and desktop file-browser engine written in Rust and Tauri 2. Supports **Windows + Android** (ADB & WPD/MTP/PTP) and **iPhone (WPD/PTP)** with `.HEIC`/`.HEIF` decoding via Windows Imaging Component (WIC).
 
+## Download for Windows x64
+
+Download **Transfer-Portable-Windows-x64.zip** from [Releases](https://github.com/Likhith464/Transfer./releases/latest). Extract the ZIP and run Transfer.exe. The app requires the WebView2 Runtime. To upgrade, quit Transfer from the system tray before replacing the previous files. Test Copy with disposable files before using Cut.
+
 ## Features
 
 - **Unified Device Transports (`usb-sync-core`)**
@@ -45,6 +49,14 @@ A fast, offline-first, zero-cloud USB file transfer, smart sorting, and desktop 
 - **ADB** (optional, recommended for fastest Android transfers; auto-detected on `PATH` or `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe`)
 - **HEIF Image Extensions** from Microsoft Store (optional, enables full-res `.HEIC`/`.HEIF` previews via Windows WIC; falls back to embedded JPEG thumbnails if absent)
 
+## Backup locations and verification
+
+Each destination has its own file index. Opening an older state database adds a location table in a transaction. Back up the database with the app closed before using this build on a real library. A normal scan uses size and last modification time to recognize an unchanged local file. Use the following command for a full content check of indexed copies.
+
+~~~powershell
+cargo run -p usb-sync-cli -- verify --dest D:\PhoneSync --rehash
+~~~
+
 ## Build, Test & Run
 
 ### Tests (Core Engine, Sorter, Watcher, CLI)
@@ -64,9 +76,11 @@ cargo run -p usb-sync-cli -- watch --background
 
 ### Desktop App (Tauri 2)
 
+Clone into a Windows-safe folder such as Transfer-fixed. The upstream name ends in a period. Open apps/desktop/README.md for browser preview and native build instructions.
+
 ```powershell
 cd apps/desktop
-npm.cmd install
+npm.cmd ci
 npm.cmd run build     # production frontend bundle -> apps/desktop/dist/
 npm.cmd run tauri dev # launch interactive desktop app
 ```

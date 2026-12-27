@@ -41,14 +41,14 @@ pub fn run(state_db: &Path, dest: Option<PathBuf>, rehash: bool, json: bool) -> 
             let expected = Blake3Digest(blob.blake3_hash);
             match hash_file_blake3_rayon(&abs) {
                 Ok((actual, len)) if actual == expected && len == blob.size_bytes => {
-                    let _ = store.mark_blob_verified(expected);
+                    store.mark_blob_verified(&summary.dest_root, expected)?;
                     summary.ok += 1;
                 }
                 _ => summary.mismatched.push(blob.canonical_rel_path),
             }
         } else {
             let size_ok = std::fs::metadata(&abs)
-                .map(|m| m.len() == blob.size_bytes)
+                .map(|m| m.is_file() && m.len() == blob.size_bytes)
                 .unwrap_or(false);
             if size_ok {
                 summary.ok += 1;

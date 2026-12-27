@@ -1,7 +1,7 @@
 use crate::error::StoreError;
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -166,12 +166,45 @@ pub fn configure_connection(conn: &Connection) -> Result<(), StoreError> {
 }
 
 pub fn apply_migrations(conn: &Connection) -> Result<(), StoreError> {
-    conn.execute_batch(MIGRATION_V1)?;
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(MIGRATION_V1)?;
     let now = jiff::Timestamp::now().as_second();
-    conn.execute(
+    tx.execute(
         "INSERT OR IGNORE INTO schema_migrations (version, applied_at, description)
          VALUES (?1, ?2, ?3)",
-        rusqlite::params![SCHEMA_VERSION, now, "initial Phase 1 schema"],
+        rusqlite::params![1, now, "initial Phase 1 schema"],
     )?;
+    // Keep the digest table and its transfer foreign key intact. A digest may
+    // have one independently verified local copy in each destination.
+    if !tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = 2)",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? {
+        tx.execute_batch(
+            "
+            CREATE TABLE blob_locations (
+                blake3_hash BLOB NOT NULL REFERENCES content_blobs(blake3_hash),
+                dest_root TEXT NOT NULL,
+                canonical_rel_path TEXT NOT NULL,
+                modified_ns INTEGER,
+                last_verified_at INTEGER,
+                PRIMARY KEY (dest_root, blake3_hash)
+            );
+            INSERT INTO blob_locations(blake3_hash,dest_root,canonical_rel_path,last_verified_at)
+                SELECT blake3_hash,dest_root,canonical_rel_path,last_verified_at FROM content_blobs;
+            INSERT OR IGNORE INTO blob_locations(blake3_hash,dest_root,canonical_rel_path)
+                SELECT f.pc_blake3,s.dest_root,f.final_rel_path
+                FROM file_transfers f JOIN sync_sessions s USING(session_id)
+                WHERE f.pc_blake3 IS NOT NULL AND f.final_rel_path IS NOT NULL
+                AND f.state IN ('committed','deduplicated','deleted')
+                ORDER BY f.id DESC;",
+        )?;
+        tx.execute(
+            "INSERT INTO schema_migrations VALUES (?1, ?2, 'per-library file locations')",
+            rusqlite::params![SCHEMA_VERSION, now],
+        )?;
+    }
+    tx.commit()?;
     Ok(())
 }

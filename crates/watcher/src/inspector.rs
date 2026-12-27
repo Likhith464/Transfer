@@ -4,7 +4,9 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use usb_sync_core::StateStore;
 use usb_sync_core::transport::{DeviceTransport, RemoteEntry, ScanScope};
-use usb_sync_sorter::{UsbMode, build_source_identity, classify_entry, is_excluded_path};
+use usb_sync_sorter::{
+    DedupeLookup, UsbMode, build_source_identity, classify_entry, is_excluded_path,
+};
 
 #[derive(Debug, Clone)]
 pub struct DevicePreview {
@@ -20,11 +22,13 @@ pub struct DevicePreview {
 pub async fn inspect_device_preview(
     transport: Arc<dyn DeviceTransport>,
     store: &StateStore,
+    destination: &std::path::Path,
     include_whatsapp_sent: bool,
     timeout: Duration,
     cancel: CancellationToken,
 ) -> DevicePreview {
     let device_id = transport.descriptor().id.0.clone();
+    let lookup = store.device_scoped_lookup(&device_id, &destination.display().to_string());
     let usb_mode = transport
         .detect_mode()
         .await
@@ -82,8 +86,8 @@ pub async fn inspect_device_preview(
                 }
                 total_in_scope += 1;
                 let source_id = build_source_identity(&entry);
-                let synced = store
-                    .is_source_synced_for_device(&device_id, &source_id)
+                let synced = lookup
+                    .is_source_synced(&source_id)
                     .unwrap_or(false);
                 if !synced {
                     new_items += 1;
@@ -91,11 +95,20 @@ pub async fn inspect_device_preview(
             }
         }
     }
-    let _ = scan_task.await;
+    // A producer awaiting a full channel cannot observe cancellation until the
+    // receiver is dropped. Do not wait indefinitely for a stalled scan.
+    drop(rx);
+    let mut accessible = true;
+    if scan_truncated {
+        scan_task.abort();
+    } else if !matches!(scan_task.await, Ok(Ok(_))) {
+        scan_truncated = true;
+        accessible = total_in_scope > 0;
+    }
 
     DevicePreview {
         usb_mode,
-        storage_accessible: true,
+        storage_accessible: accessible,
         total_in_scope,
         new_items,
         scan_truncated,

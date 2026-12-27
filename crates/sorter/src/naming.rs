@@ -31,12 +31,41 @@ pub fn sanitize_windows_component(raw: &str) -> String {
         .split_once('.')
         .map(|(s, _)| s)
         .unwrap_or(&base)
+        .trim_end()
         .to_ascii_uppercase();
-    if WINDOWS_RESERVED_STEMS.contains(&stem.as_str()) {
+    let name = if WINDOWS_RESERVED_STEMS.contains(&stem.as_str()) {
         format!("_{base}")
     } else {
         base
+    };
+    fit_component(&name, "")
+}
+
+// Windows counts a component in UTF-16 units. Shorten the stem before
+// appending a collision number, retaining normal file extensions.
+fn fit_component(name: &str, suffix: &str) -> String {
+    let (stem, ext) = match name.rfind('.') {
+        Some(pos) if pos > 0 && name[pos..].encode_utf16().count() <= 32 => name.split_at(pos),
+        _ => (name, ""),
+    };
+    let mut remaining = 255 - (ext.encode_utf16().count() + suffix.encode_utf16().count());
+    let mut out = String::new();
+    for ch in stem.chars() {
+        if ch.len_utf16() > remaining {
+            break;
+        }
+        remaining -= ch.len_utf16();
+        out.push(ch);
     }
+    if ext.is_empty() && suffix.is_empty() {
+        out.truncate(out.trim_end_matches([' ', '.']).len());
+    }
+    if out.is_empty() {
+        out.push('_');
+    }
+    out.push_str(suffix);
+    out.push_str(ext);
+    out
 }
 
 /// Builds the canonical normalized forward-slash relative path matching `spec.md`:
@@ -125,16 +154,8 @@ pub fn resolve_collision_path<L: DedupeLookup + ?Sized>(
         Some((d, f)) => (Some(d), f),
         None => (None, desired_rel_path),
     };
-    let (stem, ext) = match file_name.rsplit_once('.') {
-        Some((s, e)) if !s.is_empty() => (s, Some(e)),
-        _ => (file_name, None),
-    };
-
     for idx in 1..100_000u32 {
-        let candidate_name = match ext {
-            Some(e) => format!("{stem}_{idx}.{e}"),
-            None => format!("{stem}_{idx}"),
-        };
+        let candidate_name = fit_component(file_name, &format!("_{idx}"));
         let candidate_rel = match dir_prefix {
             Some(d) => format!("{d}/{candidate_name}"),
             None => candidate_name,
@@ -159,5 +180,19 @@ mod tests {
         assert_eq!(sanitize_windows_component("CON.txt"), "_CON.txt");
         assert_eq!(sanitize_windows_component("nul"), "_nul");
         assert_eq!(sanitize_windows_component("photo.jpg... "), "photo.jpg");
+    }
+
+    #[test]
+    fn long_windows_component_retains_type_and_whole_characters() {
+        let long = format!(
+            "{}.jpg",
+            "a".repeat(250) + &char::from_u32(0x1f4f7).unwrap().to_string().repeat(4)
+        );
+        let safe = sanitize_windows_component(&long);
+        assert!(safe.encode_utf16().count() <= 255);
+        assert!(safe.ends_with(".jpg"));
+        let numbered = fit_component(&safe, "_99999");
+        assert!(numbered.encode_utf16().count() <= 255 && numbered.ends_with("_99999.jpg"));
+        assert_eq!(sanitize_windows_component("CON .jpg"), "_CON .jpg");
     }
 }
