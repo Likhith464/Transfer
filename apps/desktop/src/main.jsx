@@ -260,6 +260,20 @@ function App() {
   const [solid, setSolid] = useState(false);
   const [autostart, setAutostart] = useState(false);
   const [popup, setPopup] = useState(null);
+  const [leavingPopup, setLeavingPopup] = useState(null);
+  const popupSequence = useRef(0);
+  const destinationWrites = useRef(Promise.resolve());
+  const editedDestination = useRef(null);
+
+  useEffect(() => {
+    if (!popup) return;
+    const slide = setTimeout(() => setLeavingPopup(popup.id), 30_000);
+    const remove = setTimeout(() => setPopup(current => current === popup ? null : current), 30_350);
+    return () => {
+      clearTimeout(slide);
+      clearTimeout(remove);
+    };
+  }, [popup]);
 
   const activeDevice =
     devices.find((d) => d.id === selectedDeviceId) ||
@@ -288,7 +302,17 @@ function App() {
   }, [dest, activeDevice?.id, mode, limit, maxSizeMb, separateScreenRec, excludeWaSent]);
 
   const changeDest = (value) => {
+    setConfirmCut(false);
+    setDryRun(null);
+    planVersion.current++;
+    editedDestination.current = value;
     setDest(value);
+    // Preserve edit order even when the native store takes longer than a keystroke.
+    if (isTauri) {
+      destinationWrites.current = destinationWrites.current
+        .then(() => invoke('save_destination', { destination: value }))
+        .catch(err => setErrorMsg('Could not save the destination folder. ' + String(err)));
+    }
     setDeviceFiles(prev => prev.map(f => ({ ...f, already_synced: false, planned_dest_path: null })));
   };
 
@@ -387,10 +411,11 @@ function App() {
     }
     invoke('get_app_info')
       .then((info) => {
-        setDest(info.default_dest);
+        const initialDest = editedDestination.current ?? info.default_dest;
+        setDest(initialDest);
         setStateDbPath(info.state_db_path);
         setAutostart(info.autostart_enabled);
-        currentLoader.current(undefined, 'initial-mount', info.default_dest);
+        currentLoader.current(undefined, 'initial-mount', initialDest);
       })
       .catch(err => setErrorMsg(String(err)));
     refreshHistory();
@@ -410,7 +435,7 @@ function App() {
         console.log('[usb-device-ready] ignored while transfer active:', ev.payload?.device_id);
         return;
       }
-      setPopup(ev.payload);
+      setPopup({ ...ev.payload, id: ++popupSequence.current });
       if (ev.payload?.device_id && ev.payload.device_id !== loadedDeviceIdRef.current) {
         currentLoader.current(ev.payload.device_id, 'usb-device-ready-new-device');
       }
@@ -1409,7 +1434,7 @@ function App() {
       )}
 
       {popup && (
-        <aside className="popup glass">
+        <aside key={popup.id} className={'popup glass' + (leavingPopup === popup.id ? ' popup-leaving' : '')}>
           <button className="close" onClick={() => setPopup(null)} aria-label="Dismiss">×</button>
           <h2>Device connected.</h2>
           <p>{popup.device_name} · {popup.usb_mode_label}</p>

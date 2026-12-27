@@ -85,7 +85,7 @@ fn migration_preserves_v1_library_across_reopens() {
     drop(store);
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute_batch("DROP TABLE blob_locations; DELETE FROM schema_migrations WHERE version=2;
+        conn.execute_batch("DROP TABLE desktop_preferences; DROP TABLE blob_locations; DELETE FROM schema_migrations WHERE version>=2;
             INSERT INTO content_blobs VALUES(zeroblob(32),5,'photos/a.jpg','library','photo','unsorted',NULL,'adb:DEV1',42,43);").unwrap();
     }
     for _ in 0..2 {
@@ -110,4 +110,39 @@ fn migration_preserves_v1_library_across_reopens() {
         .unwrap(),
         0
     );
+}
+
+#[test]
+fn destination_survives_restarts_and_reset() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("preferences.db");
+    let open = || StateStore::open(&db).unwrap();
+    assert_eq!(open().desktop_destination().unwrap(), None);
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        assert_eq!(
+            conn.query_row(
+                "SELECT COUNT(*) FROM schema_migrations WHERE version IN (1,2,3)",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            3
+        );
+        // Simulate an existing v1.0.1 installation with schema v2.
+        conn.execute_batch(
+            "DROP TABLE desktop_preferences; DELETE FROM schema_migrations WHERE version=3;",
+        )
+        .unwrap();
+    }
+    open().save_desktop_destination("D:/First").unwrap();
+    open()
+        .save_desktop_destination("  E:/My pictures  ")
+        .unwrap();
+    assert_eq!(
+        open().desktop_destination().unwrap().as_deref(),
+        Some("E:/My pictures")
+    );
+    open().save_desktop_destination("").unwrap();
+    assert_eq!(open().desktop_destination().unwrap(), None);
 }

@@ -1,7 +1,7 @@
 use crate::error::StoreError;
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -202,9 +202,18 @@ pub fn apply_migrations(conn: &Connection) -> Result<(), StoreError> {
         )?;
         tx.execute(
             "INSERT INTO schema_migrations VALUES (?1, ?2, 'per-library file locations')",
-            rusqlite::params![SCHEMA_VERSION, now],
+            rusqlite::params![2, now],
         )?;
     }
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS desktop_preferences (
+        key TEXT PRIMARY KEY, value TEXT NOT NULL
+    );",
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO schema_migrations VALUES (?1, ?2, 'desktop preferences')",
+        rusqlite::params![SCHEMA_VERSION, now],
+    )?;
     tx.commit()?;
     Ok(())
 }

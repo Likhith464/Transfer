@@ -151,6 +151,37 @@ impl StateStore {
         f(&guard)
     }
 
+    pub fn desktop_destination(&self) -> Result<Option<String>, StoreError> {
+        self.with_conn(|conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT value FROM desktop_preferences WHERE key='destination'",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?)
+        })
+    }
+
+    pub fn save_desktop_destination(&self, dest: &str) -> Result<(), StoreError> {
+        self.with_conn(|conn| {
+            let path = dest.trim();
+            if path.is_empty() {
+                conn.execute(
+                    "DELETE FROM desktop_preferences WHERE key='destination'",
+                    [],
+                )?;
+            } else {
+                conn.execute(
+                    "INSERT INTO desktop_preferences(key,value) VALUES('destination',?1)
+                    ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    [path],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn upsert_device(&self, dev: &DeviceDescriptor) -> Result<(), StoreError> {
         let now = now_epoch();
         let serial = if dev.serial_or_hw_id.trim().is_empty() {

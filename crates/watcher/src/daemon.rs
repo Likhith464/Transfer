@@ -28,6 +28,7 @@ pub struct WatcherConfig {
 }
 
 pub struct WatcherDaemon {
+    follow_desktop: bool,
     store: StateStore,
     config: WatcherConfig,
     notifier: Box<dyn Notifier>,
@@ -36,6 +37,7 @@ pub struct WatcherDaemon {
 impl WatcherDaemon {
     pub fn new(store: StateStore, config: WatcherConfig) -> Self {
         Self {
+            follow_desktop: false,
             store,
             config,
             notifier: default_notifier(),
@@ -48,10 +50,16 @@ impl WatcherDaemon {
         notifier: Box<dyn Notifier>,
     ) -> Self {
         Self {
+            follow_desktop: false,
             store,
             config,
             notifier,
         }
+    }
+
+    pub fn follow_desktop_destination(mut self) -> Self {
+        self.follow_desktop = true;
+        self
     }
 
     pub async fn run(&self, cancel: CancellationToken) -> Result<(), String> {
@@ -171,10 +179,20 @@ impl WatcherDaemon {
                 }
             };
 
+            let dest_root = if self.follow_desktop {
+                self.store
+                    .desktop_destination()
+                    .ok()
+                    .flatten()
+                    .map(PathBuf::from)
+            } else {
+                None
+            }
+            .unwrap_or_else(|| self.config.dest_root.clone());
             let preview = inspect_device_preview(
                 transport,
                 &self.store,
-                &self.config.dest_root,
+                &dest_root,
                 self.config.include_whatsapp_sent,
                 self.config.preview_timeout,
                 cancel.clone(),
@@ -199,7 +217,7 @@ impl WatcherDaemon {
                 usb_mode: preview.usb_mode,
                 new_items: preview.new_items,
                 scan_truncated: preview.scan_truncated,
-                dest_root: self.config.dest_root.clone(),
+                dest_root,
                 state_db_path: self.config.state_db_path.clone(),
                 adb_path: self.config.adb_path.clone(),
                 cli_exe_path: self.config.cli_exe_path.clone(),

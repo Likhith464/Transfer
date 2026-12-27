@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod instance;
 mod notify;
 mod wic;
 
@@ -14,6 +16,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
@@ -91,6 +94,9 @@ impl TransferActiveGuard {
         // Reserve before opening a device. A rejected second request must never
         // resume background I/O or clear the first request's cancellation slot.
         let mut active = state.active_cancel.lock().map_err(|_| "lock poisoned")?;
+        if QUITTING.load(Ordering::Acquire) {
+            return Err("Transfer is closing.".into());
+        }
         if active.is_some() {
             return Err("A sync transfer is already running.".to_string());
         }
@@ -557,11 +563,23 @@ fn summarize_categories(report: &SyncReport) -> Vec<CategoryBucket> {
 }
 
 #[tauri::command]
+fn save_destination(state: State<'_, AppState>, destination: String) -> Result<(), String> {
+    state
+        .store
+        .save_desktop_destination(&destination)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn get_app_info(app: AppHandle, state: State<'_, AppState>) -> Result<AppInfo, String> {
     let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
     let preview_cache_dir = resolve_preview_dir(&app).display().to_string();
     Ok(AppInfo {
-        default_dest: default_dest_root().display().to_string(),
+        default_dest: state
+            .store
+            .desktop_destination()
+            .map_err(|e| e.to_string())?
+            .unwrap_or_else(|| default_dest_root().display().to_string()),
         state_db_path: state.state_db_path.display().to_string(),
         autostart_enabled,
         preview_cache_dir,
@@ -1988,6 +2006,87 @@ fn toggle_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
     mgr.is_enabled().map_err(|e| e.to_string())
 }
 
+static PROMPT_OPEN: AtomicBool = AtomicBool::new(false);
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+fn request_quit(app: &AppHandle) {
+    if QUITTING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let state = app.state::<AppState>();
+    state.watcher_cancel.cancel();
+    if let Ok(slot) = state.active_cancel.lock() {
+        if let Some(token) = slot.as_ref() {
+            token.cancel();
+        }
+    }
+    let busy = Arc::clone(&state.transfer_in_progress);
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // Let the engine finish the current checkpoint before closing SQLite.
+        while busy.load(Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let quit = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            drop(quit.remove_tray_by_id("main-tray"));
+            quit.exit(0);
+        });
+    });
+}
+
+#[derive(Debug, PartialEq)]
+enum CloseChoice {
+    Tray,
+    Quit,
+    Cancel,
+}
+fn close_choice(result: MessageDialogResult) -> CloseChoice {
+    match result {
+        MessageDialogResult::Yes => CloseChoice::Tray,
+        MessageDialogResult::No => CloseChoice::Quit,
+        MessageDialogResult::Custom(label) if label == "Minimize to tray" => CloseChoice::Tray,
+        MessageDialogResult::Custom(label) if label == "Quit" => CloseChoice::Quit,
+        _ => CloseChoice::Cancel,
+    }
+}
+
+fn ask_before_close(window: &tauri::Window) {
+    if QUITTING.load(Ordering::Acquire) || PROMPT_OPEN.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let win = window.clone();
+    let active = window
+        .state::<AppState>()
+        .transfer_in_progress
+        .load(Ordering::Acquire);
+    let message = if active {
+        "Minimize to keep your transfer running. Quitting will cancel the transfer."
+    } else {
+        "Minimize to keep watching for connected devices, or quit Transfer completely."
+    };
+    window
+        .dialog()
+        .message(message)
+        .title("Close Transfer?")
+        .parent(window)
+        .buttons(MessageDialogButtons::YesNoCancelCustom(
+            "Minimize to tray".into(),
+            "Quit".into(),
+            "Cancel".into(),
+        ))
+        .show_with_result(move |result| {
+            match close_choice(result) {
+                CloseChoice::Tray => {
+                    let _ = win.hide();
+                }
+                CloseChoice::Quit => request_quit(win.app_handle()),
+                CloseChoice::Cancel => {}
+            }
+            PROMPT_OPEN.store(false, Ordering::SeqCst);
+        });
+}
+
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let open_item = MenuItem::with_id(app, "open", "Open Transfer", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
@@ -2000,18 +2099,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_and_focus_main_window(app),
-            "quit" => {
-                if let Some(state) = app.try_state::<AppState>() {
-                    state.watcher_cancel.cancel();
-                    if let Ok(slot) = state.active_cancel.lock() {
-                        if let Some(ref c) = *slot {
-                            c.cancel();
-                        }
-                    }
-                    cleanup_preview_dir(&state.preview_dir);
-                }
-                app.exit(0);
-            }
+            "quit" => request_quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -2032,12 +2120,22 @@ fn main() {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
 
+    let start_silent = std::env::args().any(|a| a == "--silent");
+    #[cfg(windows)]
+    let instance =
+        match instance::Instance::claim(r"Local\com.repo1.transfer.activate", start_silent) {
+            Ok(Some(handle)) => handle,
+            Ok(None) => return,
+            Err(err) => {
+                tracing::error!("Single-instance check failed: {err}");
+                return;
+            }
+        };
     let state_db_path = default_state_db_path();
     let store = StateStore::open(&state_db_path).expect("failed to open SQLite state DB");
     let watcher_cancel = CancellationToken::new();
     let preview_dir = Arc::new(Mutex::new(None));
     let preview_dir_exit = Arc::clone(&preview_dir);
-    let start_silent = std::env::args().any(|a| a == "--silent");
 
     let transfer_in_progress = Arc::new(AtomicBool::new(false));
     let cancel_background_io = Arc::new(AtomicBool::new(false));
@@ -2091,6 +2189,7 @@ fn main() {
         .manage(app_state)
         .invoke_handler(tauri::generate_handler![
             get_app_info,
+            save_destination,
             list_devices,
             list_device_files,
             get_fast_thumbnail,
@@ -2121,6 +2220,8 @@ fn main() {
                 }
             }
 
+            #[cfg(windows)]
+            instance.listen(app.handle().clone());
             let handle = app.handle().clone();
             let w_store = store.clone();
             let w_db = state_db_path.clone();
@@ -2141,7 +2242,8 @@ fn main() {
                         pause_flag: Some(w_pause),
                     },
                     Box::new(TauriNotifier::with_pause_flag(handle, w_notifier_pause)),
-                );
+                )
+                .follow_desktop_destination();
                 if let Err(err) = daemon.run_with_providers(w_adb, w_wpd, w_cancel).await {
                     tracing::warn!(error = %err, "background watcher exited with error");
                 }
@@ -2152,7 +2254,7 @@ fn main() {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let _ = window.hide();
+                ask_before_close(window);
             }
         })
         .build(tauri::generate_context!())
@@ -2194,6 +2296,26 @@ mod tests {
                 "finished"
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn exit_dialog_actions() {
+        assert_eq!(
+            close_choice(MessageDialogResult::Custom("Minimize to tray".into())),
+            CloseChoice::Tray
+        );
+        assert_eq!(
+            close_choice(MessageDialogResult::Custom("Quit".into())),
+            CloseChoice::Quit
+        );
+        assert_eq!(
+            close_choice(MessageDialogResult::Cancel),
+            CloseChoice::Cancel
+        );
+        assert_eq!(
+            close_choice(MessageDialogResult::Custom("Cancel".into())),
+            CloseChoice::Cancel
         );
     }
 
