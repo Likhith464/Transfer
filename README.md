@@ -84,3 +84,7 @@ cargo check -p usb-sync-desktop
 - The SQLite state database (`state.db`), `.part` staging files, and `watcher.log` live in `%LOCALAPPDATA%\usb-sync\` so they stay out of OneDrive sync folders.
 - Preview files are cached temporarily in `$CACHE/usb-sync-preview/` and deleted on exit/quit; resized thumbnails persist in `$CACHE/usb-sync-thumbs/` keyed by `blake3(file_id:mtime)`.
 - Always test on **Copy** mode first when trying a new device cable or OEM USB driver.
+
+## License
+
+Licensed under the [MIT License](LICENSE).
