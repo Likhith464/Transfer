@@ -21,3 +21,6 @@ test_sync/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Test fixture needed by sorter tests
+!test_fixtures/**/*.db
