@@ -6,12 +6,12 @@ use crate::transport::{
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 use windows::Win32::Devices::PortableDevices::IPortableDevice;
-use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 
 pub enum WorkerCmd {
     ListDevices {
@@ -215,10 +215,7 @@ pub fn spawn_wpd_worker() -> mpsc::Sender<WorkerCmd> {
     tx
 }
 
-fn close_and_remove(
-    cache: &mut HashMap<String, (IPortableDevice, DeviceDescriptor)>,
-    key: &str,
-) {
+fn close_and_remove(cache: &mut HashMap<String, (IPortableDevice, DeviceDescriptor)>, key: &str) {
     if let Some((dev, _)) = cache.remove(key) {
         unsafe {
             let _ = dev.Close();

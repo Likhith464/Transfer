@@ -66,7 +66,9 @@ pub enum SyncError {
         source: std::io::Error,
     },
 
-    #[error("hash mismatch for '{logical_path}': pc={pc_hex}, source={source_hex} (source preserved)")]
+    #[error(
+        "hash mismatch for '{logical_path}': pc={pc_hex}, source={source_hex} (source preserved)"
+    )]
     HashMismatch {
         logical_path: String,
         pc_hex: String,

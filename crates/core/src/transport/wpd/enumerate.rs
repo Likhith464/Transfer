@@ -8,7 +8,6 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use usb_sync_sorter::should_prune_dir;
 use widestring::U16CString;
-use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Devices::PortableDevices::{
     IPortableDevice, IPortableDeviceContent, IPortableDeviceKeyCollection,
     IPortableDeviceProperties, IPortableDeviceValues, PortableDeviceFTM,
@@ -20,8 +19,9 @@ use windows::Win32::Devices::PortableDevices::{
     WPD_OBJECT_DATE_MODIFIED, WPD_OBJECT_NAME, WPD_OBJECT_ORIGINAL_FILE_NAME, WPD_OBJECT_SIZE,
     WPD_STORAGE_CAPACITY, WPD_STORAGE_FREE_SPACE_IN_BYTES,
 };
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
+use windows::core::{PCWSTR, PWSTR};
 
 /// Extracts the USB serial segment from a Windows WPD device interface path
 /// (e.g. `\\?\usb#vid_18d1&pid_4ee2#R5CR123456X#{6ac27878-...}` -> `Some("R5CR123456X")`).
@@ -65,7 +65,13 @@ pub fn is_apple_iphone(
 /// and enriches mode/serial/storage readiness via `windows 0.52`.
 /// Already-open sessions in `open_devices` reuse their cached descriptor without re-opening.
 pub fn enumerate_wpd_devices(
-    open_devices: &HashMap<String, (windows::Win32::Devices::PortableDevices::IPortableDevice, DeviceDescriptor)>,
+    open_devices: &HashMap<
+        String,
+        (
+            windows::Win32::Devices::PortableDevices::IPortableDevice,
+            DeviceDescriptor,
+        ),
+    >,
 ) -> Result<Vec<DeviceDescriptor>, TransportError> {
     let provider = winmtp::Provider::new().map_err(|e| TransportError::Protocol {
         backend: "wpd",
@@ -132,7 +138,9 @@ pub fn enumerate_wpd_devices(
     Ok(out)
 }
 
-pub fn open_com_device(raw_id: &str) -> Result<(IPortableDevice, DeviceDescriptor), TransportError> {
+pub fn open_com_device(
+    raw_id: &str,
+) -> Result<(IPortableDevice, DeviceDescriptor), TransportError> {
     unsafe {
         let client_info: IPortableDeviceValues =
             CoCreateInstance(&PortableDeviceValues, None, CLSCTX_INPROC_SERVER).map_err(|e| {
@@ -211,12 +219,8 @@ pub fn open_com_device(raw_id: &str) -> Result<(IPortableDevice, DeviceDescripto
                 Vec::new()
             }
         };
-        let is_iphone = is_apple_iphone(
-            raw_id,
-            &friendly,
-            manufacturer.as_deref(),
-            model.as_deref(),
-        );
+        let is_iphone =
+            is_apple_iphone(raw_id, &friendly, manufacturer.as_deref(), model.as_deref());
         let (mode, transport) = if is_iphone {
             (UsbMode::PhotoTransferPtp, TransportKind::WpdPtp)
         } else {
@@ -302,7 +306,8 @@ pub fn list_storage_roots(device: &IPortableDevice) -> Result<Vec<StorageRoot>, 
             ) else {
                 continue;
             };
-            if read_guid(&vals, &WPD_OBJECT_CONTENT_TYPE) != Some(WPD_CONTENT_TYPE_FUNCTIONAL_OBJECT)
+            if read_guid(&vals, &WPD_OBJECT_CONTENT_TYPE)
+                != Some(WPD_CONTENT_TYPE_FUNCTIONAL_OBJECT)
             {
                 continue;
             }
@@ -340,7 +345,16 @@ fn should_prune_for_mode(rel_dir: &str, scope: &ScanScope) -> bool {
             .next()
             .unwrap_or("")
             .to_string();
-        if matches!(top.as_str(), "download" | "documents" | "android" | "music" | "alarms" | "notifications" | "ringtones") {
+        if matches!(
+            top.as_str(),
+            "download"
+                | "documents"
+                | "android"
+                | "music"
+                | "alarms"
+                | "notifications"
+                | "ringtones"
+        ) {
             return true;
         }
     }
@@ -445,14 +459,19 @@ pub fn scan_device_files(
     }
 }
 
-fn list_child_names(device: &IPortableDevice, parent_id: &str) -> Result<Vec<String>, TransportError> {
+fn list_child_names(
+    device: &IPortableDevice,
+    parent_id: &str,
+) -> Result<Vec<String>, TransportError> {
     unsafe {
         let content = device.Content().map_err(com_err)?;
         let props = content.Properties().map_err(com_err)?;
         let mut names = Vec::new();
         for cid in enum_child_ids(&content, parent_id)? {
             if let Ok(wide) = U16CString::from_str(&cid) {
-                if let Some(vals) = get_values_batch(&props, PCWSTR(wide.as_ptr()), &[WPD_OBJECT_NAME]) {
+                if let Some(vals) =
+                    get_values_batch(&props, PCWSTR(wide.as_ptr()), &[WPD_OBJECT_NAME])
+                {
                     if let Some(name) = read_string(&vals, &WPD_OBJECT_NAME) {
                         names.push(name);
                     }

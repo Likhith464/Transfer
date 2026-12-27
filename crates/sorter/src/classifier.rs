@@ -14,7 +14,10 @@ pub fn should_prune_dir(rel_dir: &str, include_whatsapp_sent: bool) -> bool {
     }
 
     let last = trimmed.rsplit('/').next().unwrap_or(trimmed);
-    if matches!(last, ".thumbnails" | ".trash" | ".trashbin" | "cache" | ".cache") {
+    if matches!(
+        last,
+        ".thumbnails" | ".trash" | ".trashbin" | "cache" | ".cache"
+    ) {
         return true;
     }
     if trimmed.starts_with("android/data") || trimmed.starts_with("android/obb") {
@@ -57,7 +60,10 @@ pub fn is_excluded_path(rel_path: &str, include_whatsapp_sent: bool) -> bool {
 /// Classifies a remote file into `Media`, `Apps/<AppName>`, or `Documents`,
 /// and flags whether it is permitted under `mode`.
 pub fn classify_entry(entry: &RemoteEntry, mode: UsbMode) -> Classification {
-    let path_lower = entry.logical_rel_path.replace('\\', "/").to_ascii_lowercase();
+    let path_lower = entry
+        .logical_rel_path
+        .replace('\\', "/")
+        .to_ascii_lowercase();
     let name_lower = entry.file_name.to_ascii_lowercase();
     let ext = extension_lower(&name_lower);
 
@@ -200,7 +206,8 @@ fn extension_lower(name_lower: &str) -> &str {
 fn is_photo_ext(ext: &str) -> bool {
     matches!(
         ext,
-        "jpg" | "jpeg"
+        "jpg"
+            | "jpeg"
             | "jpe"
             | "png"
             | "webp"

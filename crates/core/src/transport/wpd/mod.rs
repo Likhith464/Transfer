@@ -5,9 +5,9 @@ pub mod worker;
 
 use crate::error::TransportError;
 use crate::transport::{
-    validate_delete_token, AuthState, DeleteToken, DeviceDescriptor, DeviceEvent, DeviceId,
-    DeviceTransport, ProgressSink, PullResult, RemoteEntry, ResumeCapability, ScanScope, ScanStats,
-    StorageRoot, TransportCapabilities, TransportKind, TransportProvider, UsbMode,
+    AuthState, DeleteToken, DeviceDescriptor, DeviceEvent, DeviceId, DeviceTransport, ProgressSink,
+    PullResult, RemoteEntry, ResumeCapability, ScanScope, ScanStats, StorageRoot,
+    TransportCapabilities, TransportKind, TransportProvider, UsbMode, validate_delete_token,
 };
 use async_trait::async_trait;
 use std::collections::HashMap;
@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot, Mutex};
+use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 /// Process-wide serialization lock guarding every WPD/MTP device operation
@@ -80,7 +80,10 @@ impl WpdProvider {
     pub async fn close_all(&self) {
         let _guard = wpd_operation_lock().lock().await;
         let (tx, rx) = oneshot::channel();
-        let _ = self.cmd_tx.send(worker::WorkerCmd::CloseAll { reply: tx }).await;
+        let _ = self
+            .cmd_tx
+            .send(worker::WorkerCmd::CloseAll { reply: tx })
+            .await;
         let _ = rx.await;
     }
 

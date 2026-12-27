@@ -1,15 +1,15 @@
 use crate::args::{ModeArg, TransportChoice};
 use crate::commands::build_transport_manager;
-use crate::render::{print_sync_report, ProgressRenderer};
-use anyhow::{bail, Result};
+use crate::render::{ProgressRenderer, print_sync_report};
+use anyhow::{Result, bail};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use usb_sync_core::transport::AuthState;
 use usb_sync_core::{
-    default_dest_root, is_inside_onedrive, EngineConfig, StateStore, SyncEngine, SyncError,
-    TransferMode,
+    EngineConfig, StateStore, SyncEngine, SyncError, TransferMode, default_dest_root,
+    is_inside_onedrive,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -64,7 +64,9 @@ pub async fn run(
     } else if ready.len() == 1 {
         ready.into_iter().next().unwrap()
     } else if ready.is_empty() {
-        bail!("No authorized Android device found. Run `usb-sync devices` to inspect connection state.");
+        bail!(
+            "No authorized Android device found. Run `usb-sync devices` to inspect connection state."
+        );
     } else {
         bail!(
             "Multiple authorized devices found ({}). Pass --device <ID>.",

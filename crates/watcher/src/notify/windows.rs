@@ -2,8 +2,8 @@ use crate::notify::{NotificationPayload, Notifier};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 use tauri_winrt_notification::{Duration as ToastDuration, Toast};
-use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
+use winreg::enums::HKEY_CURRENT_USER;
 
 pub const DEFAULT_AUMID: &str = "dev.local.usb-sync";
 /// Opens a visible console window when spawning `usb-sync sync` from a silent detached watcher.

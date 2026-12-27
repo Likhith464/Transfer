@@ -52,7 +52,10 @@ pub async fn ensure_server_running(adb_bin: &Path) -> Result<(), TransportError>
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     let status = cmd.status().await.map_err(|e| TransportError::Protocol {
         backend: "adb",
-        message: format!("failed to execute '{} start-server': {e}", adb_bin.display()),
+        message: format!(
+            "failed to execute '{} start-server': {e}",
+            adb_bin.display()
+        ),
     })?;
     if !status.success() {
         return Err(TransportError::Protocol {
@@ -71,7 +74,8 @@ pub async fn adb_pull_file(
     dest_part_path: &Path,
 ) -> Result<u64, TransportError> {
     let mut cmd = Command::new(adb_bin);
-    cmd.args(["-s", serial, "pull", remote_path]).arg(dest_part_path);
+    cmd.args(["-s", serial, "pull", remote_path])
+        .arg(dest_part_path);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     let output = cmd.output().await.map_err(|e| TransportError::Protocol {

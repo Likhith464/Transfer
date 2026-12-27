@@ -7,5 +7,5 @@ pub mod notify;
 
 pub use daemon::{WatcherConfig, WatcherDaemon};
 pub use debounce::{NotifyDecision, TransitionTracker};
-pub use inspector::{inspect_device_preview, DevicePreview};
+pub use inspector::{DevicePreview, inspect_device_preview};
 pub use notify::{NotificationPayload, Notifier};

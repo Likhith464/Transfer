@@ -14,11 +14,12 @@ pub use classifier::{classify_entry, is_excluded_path, should_prune_dir};
 pub use error::SortError;
 pub use filename::extract_date_from_filename;
 pub use hasher::{hash_file_blake3, hash_file_blake3_rayon, hash_reader_blake3};
-pub use metadata::{extract_embedded_date, resolve_best_date, MetadataExtractor};
+pub use metadata::{MetadataExtractor, extract_embedded_date, resolve_best_date};
 pub use naming::{build_output_rel_path, resolve_collision_path, sanitize_windows_component};
 pub use planner::{
-    build_dry_run_plan, build_dry_run_plan_from_local_dir, build_dry_run_plan_with_hashes,
-    build_source_identity, plan_entry_preview, resolve_final_destination, PlannerConfig,
+    PlannerConfig, build_dry_run_plan, build_dry_run_plan_from_local_dir,
+    build_dry_run_plan_with_hashes, build_source_identity, plan_entry_preview,
+    resolve_final_destination,
 };
 pub use types::{
     Blake3Digest, Classification, DateSource, DedupeLookup, MediaCategory, PlanSummary,

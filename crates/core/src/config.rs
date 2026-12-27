@@ -96,7 +96,10 @@ pub fn default_dest_root() -> PathBuf {
 
 /// Heuristic check used to warn when state DB, staging, or destination sits inside OneDrive.
 pub fn is_inside_onedrive(path: &Path) -> bool {
-    let norm = path.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
+    let norm = path
+        .to_string_lossy()
+        .to_ascii_lowercase()
+        .replace('/', "\\");
     for env_key in ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"] {
         if let Ok(od) = std::env::var(env_key) {
             let od_norm = od.to_ascii_lowercase().replace('/', "\\");

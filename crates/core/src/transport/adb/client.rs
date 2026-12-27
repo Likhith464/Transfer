@@ -6,10 +6,12 @@ use tokio::net::TcpStream;
 pub const DEFAULT_ADB_ADDR: &str = "127.0.0.1:5037";
 
 pub async fn connect(addr: SocketAddr) -> Result<TcpStream, TransportError> {
-    TcpStream::connect(addr).await.map_err(|e| TransportError::Protocol {
-        backend: "adb",
-        message: format!("failed to connect to ADB server at {addr}: {e}"),
-    })
+    TcpStream::connect(addr)
+        .await
+        .map_err(|e| TransportError::Protocol {
+            backend: "adb",
+            message: format!("failed to connect to ADB server at {addr}: {e}"),
+        })
 }
 
 /// Sends a 4-hex-byte length-prefixed ADB server request (e.g. `host:devices-l`).
@@ -41,7 +43,10 @@ pub async fn read_status(stream: &mut TcpStream) -> Result<(), TransportError> {
         }
         other => Err(TransportError::Protocol {
             backend: "adb",
-            message: format!("unexpected ADB status: {:?}", String::from_utf8_lossy(other)),
+            message: format!(
+                "unexpected ADB status: {:?}",
+                String::from_utf8_lossy(other)
+            ),
         }),
     }
 }

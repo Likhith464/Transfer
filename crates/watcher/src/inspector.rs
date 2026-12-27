@@ -2,9 +2,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-use usb_sync_core::transport::{DeviceTransport, RemoteEntry, ScanScope};
 use usb_sync_core::StateStore;
-use usb_sync_sorter::{build_source_identity, classify_entry, is_excluded_path, UsbMode};
+use usb_sync_core::transport::{DeviceTransport, RemoteEntry, ScanScope};
+use usb_sync_sorter::{UsbMode, build_source_identity, classify_entry, is_excluded_path};
 
 #[derive(Debug, Clone)]
 pub struct DevicePreview {
@@ -25,7 +25,10 @@ pub async fn inspect_device_preview(
     cancel: CancellationToken,
 ) -> DevicePreview {
     let device_id = transport.descriptor().id.0.clone();
-    let usb_mode = transport.detect_mode().await.unwrap_or(transport.descriptor().mode);
+    let usb_mode = transport
+        .detect_mode()
+        .await
+        .unwrap_or(transport.descriptor().mode);
     let roots = transport.list_storage_roots().await.unwrap_or_default();
     if roots.is_empty() {
         return DevicePreview {

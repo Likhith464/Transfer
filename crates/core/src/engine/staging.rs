@@ -32,7 +32,9 @@ pub fn join_rel_path(root: &Path, rel_slash_path: &str) -> PathBuf {
 }
 
 pub fn staging_part_path(staging_root: &Path, session_id: &str, transfer_id: i64) -> PathBuf {
-    staging_root.join(session_id).join(format!("{transfer_id}.part"))
+    staging_root
+        .join(session_id)
+        .join(format!("{transfer_id}.part"))
 }
 
 pub fn ensure_parent_dir(path: &Path) -> Result<(), SyncError> {

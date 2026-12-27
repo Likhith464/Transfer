@@ -20,8 +20,8 @@ pub fn nearest_existing_dir(path: &Path) -> Option<PathBuf> {
 #[cfg(windows)]
 pub fn available_disk_space(path: &Path) -> std::io::Result<u64> {
     use widestring::U16CString;
-    use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    use windows::core::PCWSTR;
 
     let abs = if path.is_absolute() {
         path.to_path_buf()
@@ -31,21 +31,22 @@ pub fn available_disk_space(path: &Path) -> std::io::Result<u64> {
     let probe = nearest_existing_dir(&abs).ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::NotFound,
-            format!("no existing ancestor directory found for '{}'", path.display()),
+            format!(
+                "no existing ancestor directory found for '{}'",
+                path.display()
+            ),
         )
     })?;
     let wide = U16CString::from_os_str(probe.as_os_str()).map_err(|e| {
-        std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("invalid path: {e}"))
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("invalid path: {e}"),
+        )
     })?;
     let mut free_available: u64 = 0;
     unsafe {
-        GetDiskFreeSpaceExW(
-            PCWSTR(wide.as_ptr()),
-            Some(&mut free_available),
-            None,
-            None,
-        )
-        .map_err(|e| std::io::Error::other(format!("GetDiskFreeSpaceExW failed: {e}")))?;
+        GetDiskFreeSpaceExW(PCWSTR(wide.as_ptr()), Some(&mut free_available), None, None)
+            .map_err(|e| std::io::Error::other(format!("GetDiskFreeSpaceExW failed: {e}")))?;
     }
     Ok(free_available)
 }
@@ -62,6 +63,7 @@ pub fn available_disk_space(_path: &Path) -> std::io::Result<u64> {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     #[test]
     fn reports_positive_free_space_even_for_nonexistent_child_dest() {
         let tmp = tempfile::tempdir().unwrap();

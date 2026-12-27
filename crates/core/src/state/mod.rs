@@ -4,11 +4,13 @@ pub mod schema;
 use crate::config::TransferMode;
 use crate::error::StoreError;
 use crate::transport::{DeviceDescriptor, RemoteEntry};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use usb_sync_sorter::{Blake3Digest, DateSource, DedupeLookup, MediaCategory, ResolvedDate, SortError};
+use usb_sync_sorter::{
+    Blake3Digest, DateSource, DedupeLookup, MediaCategory, ResolvedDate, SortError,
+};
 
 fn now_epoch() -> i64 {
     jiff::Timestamp::now().as_second()
@@ -106,7 +108,10 @@ impl StateStore {
         })
     }
 
-    pub(crate) fn with_conn<T>(&self, f: impl FnOnce(&Connection) -> Result<T, StoreError>) -> Result<T, StoreError> {
+    pub(crate) fn with_conn<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
         let guard = self.conn.lock().expect("SQLite mutex poisoned");
         f(&guard)
     }
@@ -312,7 +317,11 @@ impl StateStore {
         })
     }
 
-    pub fn checkpoint_bytes(&self, transfer_id: i64, bytes_transferred: u64) -> Result<(), StoreError> {
+    pub fn checkpoint_bytes(
+        &self,
+        transfer_id: i64,
+        bytes_transferred: u64,
+    ) -> Result<(), StoreError> {
         let now = now_epoch();
         self.with_conn(|conn| {
             conn.execute(
@@ -514,7 +523,11 @@ impl StateStore {
                      updated_at = ?3,
                      last_error = NULL
                  WHERE id = ?1",
-                params![audit.transfer_id, audit.source_verify_blake3.as_slice(), now],
+                params![
+                    audit.transfer_id,
+                    audit.source_verify_blake3.as_slice(),
+                    now
+                ],
             )?;
             tx.commit()?;
             Ok(())
@@ -599,7 +612,10 @@ impl StateStore {
         })
     }
 
-    pub fn list_incomplete_transfers(&self, device_id: Option<&str>) -> Result<Vec<PendingTransfer>, StoreError> {
+    pub fn list_incomplete_transfers(
+        &self,
+        device_id: Option<&str>,
+    ) -> Result<Vec<PendingTransfer>, StoreError> {
         self.with_conn(|conn| {
             let mut out = Vec::new();
             let mut stmt = if device_id.is_some() {
@@ -635,7 +651,11 @@ impl StateStore {
         })
     }
 
-    pub fn list_sessions(&self, device_id: Option<&str>, limit: usize) -> Result<Vec<SessionRecord>, StoreError> {
+    pub fn list_sessions(
+        &self,
+        device_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SessionRecord>, StoreError> {
         self.with_conn(|conn| {
             let sql_filtered = "SELECT session_id, device_id, transport_kind, usb_mode, transfer_mode, dry_run,
                                        dest_root, status, files_discovered, files_copied, files_deduped,
@@ -787,7 +807,10 @@ impl StateStore {
         })
     }
 
-    pub fn find_delete_audit_failures(&self, limit: usize) -> Result<Vec<(i64, String, String, String)>, StoreError> {
+    pub fn find_delete_audit_failures(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(i64, String, String, String)>, StoreError> {
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT id, logical_rel_path, outcome, COALESCE(detail, '')
@@ -864,7 +887,8 @@ impl DedupeLookup for ScopedDedupeLookup {
         }
 
         // Also guard against pre-existing unmanaged files already on disk at `dest_root/rel_path`.
-        let abs = Path::new(&self.dest_root).join(rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
+        let abs =
+            Path::new(&self.dest_root).join(rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
         if abs.exists() {
             return Ok(match candidate_hash {
                 None => true,

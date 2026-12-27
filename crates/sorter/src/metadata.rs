@@ -218,7 +218,12 @@ fn parse_metadata_timestamp(raw: &str, max_year: i16, source: DateSource) -> Opt
 fn is_isobmff_ext(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .map(|e| matches!(e.to_ascii_lowercase().as_str(), "mp4" | "mov" | "m4v" | "3gp" | "m4a"))
+        .map(|e| {
+            matches!(
+                e.to_ascii_lowercase().as_str(),
+                "mp4" | "mov" | "m4v" | "3gp" | "m4a"
+            )
+        })
         .unwrap_or(false)
 }
 

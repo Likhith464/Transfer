@@ -1,17 +1,17 @@
 use crate::debounce::{NotifyDecision, TransitionTracker};
 use crate::inspector::inspect_device_preview;
-use crate::notify::{default_notifier, NotificationPayload, Notifier};
+use crate::notify::{NotificationPayload, Notifier, default_notifier};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
+use usb_sync_core::StateStore;
 use usb_sync_core::transport::adb::AdbProvider;
 #[cfg(windows)]
 use usb_sync_core::transport::wpd::WpdProvider;
 use usb_sync_core::transport::{DeviceEvent, TransportKind, TransportProvider};
-use usb_sync_core::StateStore;
 
 #[derive(Debug, Clone)]
 pub struct WatcherConfig {
@@ -42,7 +42,11 @@ impl WatcherDaemon {
         }
     }
 
-    pub fn with_notifier(store: StateStore, config: WatcherConfig, notifier: Box<dyn Notifier>) -> Self {
+    pub fn with_notifier(
+        store: StateStore,
+        config: WatcherConfig,
+        notifier: Box<dyn Notifier>,
+    ) -> Self {
         Self {
             store,
             config,
@@ -73,7 +77,6 @@ impl WatcherDaemon {
         wpd_provider: Option<Arc<dyn TransportProvider>>,
         cancel: CancellationToken,
     ) -> Result<(), String> {
-
         let (ev_tx, mut ev_rx) = mpsc::channel::<DeviceEvent>(64);
 
         let adb_watch = Arc::clone(&adb_provider);

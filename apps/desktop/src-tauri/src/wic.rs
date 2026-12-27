@@ -24,7 +24,6 @@ pub fn decode_to_jpeg_wic(
 ) -> Result<(u32, u32), WicError> {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
-    use windows::core::PCWSTR;
     use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE};
     use windows::Win32::Graphics::Imaging::{
         CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_WICPixelFormat24bppBGR,
@@ -33,9 +32,10 @@ pub fn decode_to_jpeg_wic(
         WICDecodeMetadataCacheOnLoad,
     };
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
-        COINIT_MULTITHREADED,
+        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize,
     };
+    use windows::core::PCWSTR;
 
     const WINCODEC_ERR_COMPONENTNOTFOUND: u32 = 0x8898_2F50;
     const WINCODEC_ERR_UNKNOWNIMAGEFORMAT: u32 = 0x8898_2F07;

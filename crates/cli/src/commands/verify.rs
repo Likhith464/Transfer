@@ -1,8 +1,8 @@
 use anyhow::Result;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use usb_sync_core::{default_dest_root, StateStore};
-use usb_sync_sorter::{hash_file_blake3_rayon, Blake3Digest};
+use usb_sync_core::{StateStore, default_dest_root};
+use usb_sync_sorter::{Blake3Digest, hash_file_blake3_rayon};
 
 #[derive(Serialize)]
 struct VerifySummary {
@@ -29,7 +29,10 @@ pub fn run(state_db: &Path, dest: Option<PathBuf>, rehash: bool, json: bool) -> 
 
     for blob in blobs {
         summary.checked += 1;
-        let abs = dest_root.join(blob.canonical_rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
+        let abs = dest_root.join(
+            blob.canonical_rel_path
+                .replace('/', std::path::MAIN_SEPARATOR_STR),
+        );
         if !abs.exists() {
             summary.missing.push(blob.canonical_rel_path);
             continue;

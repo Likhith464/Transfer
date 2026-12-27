@@ -42,7 +42,13 @@ fn recovers_stale_running_session_and_rejects_mismatched_delete_audit() {
         mime_hint: None,
     };
     let tid = store
-        .upsert_discovered_transfer("sess-1", &dev.id.0, &entry, "primary|DCIM/a.jpg|10|1700000000", "planned")
+        .upsert_discovered_transfer(
+            "sess-1",
+            &dev.id.0,
+            &entry,
+            "primary|DCIM/a.jpg|10|1700000000",
+            "planned",
+        )
         .unwrap();
 
     // Schema-level CHECK constraint must reject marking deleted if hashes differ.
@@ -62,5 +68,9 @@ fn recovers_stale_running_session_and_rejects_mismatched_delete_audit() {
     assert!(err.is_err());
 
     // Application guard in mark_delete_pending must also reject mismatched hashes.
-    assert!(store.mark_delete_pending(tid, [1u8; 32], [2u8; 32]).is_err());
+    assert!(
+        store
+            .mark_delete_pending(tid, [1u8; 32], [2u8; 32])
+            .is_err()
+    );
 }

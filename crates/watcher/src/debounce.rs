@@ -64,7 +64,10 @@ impl TransitionTracker {
                     auth: dev.auth_state,
                     mode: dev.mode,
                     transport: dev.transport,
-                    last_notified_at: self.by_device.get(&dev.id.0).and_then(|s| s.last_notified_at),
+                    last_notified_at: self
+                        .by_device
+                        .get(&dev.id.0)
+                        .and_then(|s| s.last_notified_at),
                 },
             );
             return NotifyDecision::Ignore;
@@ -77,13 +80,16 @@ impl TransitionTracker {
             }
         }
         if dev.transport == TransportKind::Adb && !serial_norm.is_empty() {
-            self.active_adb_serials.insert(serial_norm.clone(), ev.timestamp_epoch);
+            self.active_adb_serials
+                .insert(serial_norm.clone(), ev.timestamp_epoch);
         }
 
         let prev = self.by_device.get(&dev.id.0).cloned();
         let state_changed = match &prev {
             None => true,
-            Some(p) => p.auth != AuthState::Ready || p.mode != dev.mode || p.transport != dev.transport,
+            Some(p) => {
+                p.auth != AuthState::Ready || p.mode != dev.mode || p.transport != dev.transport
+            }
         };
         let cooldown_elapsed = match prev.as_ref().and_then(|p| p.last_notified_at) {
             None => true,

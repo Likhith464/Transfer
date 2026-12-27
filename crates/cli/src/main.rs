@@ -18,7 +18,8 @@ async fn main() -> Result<()> {
         1 => "debug",
         _ => "trace",
     };
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter));
+    let filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter));
 
     // When `watch --log-file <PATH>` runs silently in the background, send logs to the file.
     let log_file_opt = match &cli.command {
@@ -169,7 +170,9 @@ mod tests {
             _ => panic!("expected sync subcommand"),
         }
 
-        let watch = Cli::try_parse_from(["usb-sync", "watch", "--background", "--cooldown-secs", "15"]).unwrap();
+        let watch =
+            Cli::try_parse_from(["usb-sync", "watch", "--background", "--cooldown-secs", "15"])
+                .unwrap();
         assert!(matches!(
             watch.command,
             Commands::Watch {

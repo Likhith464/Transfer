@@ -4,10 +4,9 @@ pub mod sync_proto;
 
 use crate::error::TransportError;
 use crate::transport::{
-    validate_delete_token, AuthState, DeleteToken, DeviceDescriptor, DeviceEvent, DeviceId,
-    DeviceTransport, ProgressSink, PullResult, RemoteEntry, ResumeCapability, ScanScope, ScanStats,
-    StorageRoot, TransferProgress, TransportCapabilities, TransportKind, TransportProvider,
-    UsbMode,
+    AuthState, DeleteToken, DeviceDescriptor, DeviceEvent, DeviceId, DeviceTransport, ProgressSink,
+    PullResult, RemoteEntry, ResumeCapability, ScanScope, ScanStats, StorageRoot, TransferProgress,
+    TransportCapabilities, TransportKind, TransportProvider, UsbMode, validate_delete_token,
 };
 use async_trait::async_trait;
 use std::collections::{HashMap, VecDeque};
@@ -97,7 +96,9 @@ impl TransportProvider for AdbProvider {
                     }
                 }
             };
-            if client::send_request(&mut stream, "host:track-devices").await.is_err()
+            if client::send_request(&mut stream, "host:track-devices")
+                .await
+                .is_err()
                 || client::read_status(&mut stream).await.is_err()
             {
                 tokio::select! {
@@ -217,7 +218,8 @@ impl AdbTransport {
             resume_offset + 1,
             cli_fallback::shell_quote(remote_path)
         );
-        let mut stream = client::open_device_service(self.addr, self.serial(), &format!("exec:{cmd}")).await?;
+        let mut stream =
+            client::open_device_service(self.addr, self.serial(), &format!("exec:{cmd}")).await?;
         let file = OpenOptions::new()
             .create(true)
             .append(true)
@@ -358,7 +360,11 @@ impl DeviceTransport for AdbTransport {
                             backend_handle: abs_path,
                             file_name: child.name,
                             size_bytes: child.size,
-                            modified_at_epoch: if child.mtime > 0 { Some(child.mtime) } else { None },
+                            modified_at_epoch: if child.mtime > 0 {
+                                Some(child.mtime)
+                            } else {
+                                None
+                            },
                             mime_hint: None,
                         };
                         if tx.send(entry).await.is_err() {
@@ -499,7 +505,10 @@ impl DeviceTransport for AdbTransport {
             });
         }
 
-        let cmd = format!("rm -f -- {}", cli_fallback::shell_quote(&entry.backend_handle));
+        let cmd = format!(
+            "rm -f -- {}",
+            cli_fallback::shell_quote(&entry.backend_handle)
+        );
         let _ = client::exec_shell_text(self.addr, self.serial(), &cmd).await?;
 
         // Confirm removal via STAT.

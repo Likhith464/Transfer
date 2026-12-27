@@ -132,7 +132,9 @@ impl DeviceTransport for MockDevice {
         file.flush()?;
 
         if fail_cap.is_some() && end < data.len() {
-            return Err(TransportError::Disconnected("simulated USB yank".to_string()));
+            return Err(TransportError::Disconnected(
+                "simulated USB yank".to_string(),
+            ));
         }
 
         Ok(PullResult {
@@ -211,7 +213,10 @@ async fn dry_run_leaves_dest_and_phone_untouched() {
     let store = StateStore::open(&tmp.path().join("state.db")).unwrap();
 
     let mut files = HashMap::new();
-    files.insert("DCIM/Camera/IMG_20261227_100000.jpg".to_string(), b"hello-photo".to_vec());
+    files.insert(
+        "DCIM/Camera/IMG_20261227_100000.jpg".to_string(),
+        b"hello-photo".to_vec(),
+    );
     let dev = make_mock(files);
 
     let mut cfg = EngineConfig::new(dest.clone());
@@ -239,7 +244,10 @@ async fn resumes_after_mid_stream_disconnect_and_deduplicates_second_file() {
 
     let payload = vec![42u8; 4096];
     let mut files = HashMap::new();
-    files.insert("DCIM/Camera/IMG_20261227_100000.jpg".to_string(), payload.clone());
+    files.insert(
+        "DCIM/Camera/IMG_20261227_100000.jpg".to_string(),
+        payload.clone(),
+    );
     let dev = make_mock(files);
     *dev.fail_after_bytes.lock().unwrap() = Some(1500);
 
@@ -253,15 +261,17 @@ async fn resumes_after_mid_stream_disconnect_and_deduplicates_second_file() {
         .unwrap();
     assert_eq!(r1.status, "interrupted");
     assert_eq!(r1.files_copied, 0);
-    let pending = store.list_incomplete_transfers(Some(&dev.desc.id.0)).unwrap();
+    let pending = store
+        .list_incomplete_transfers(Some(&dev.desc.id.0))
+        .unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].bytes_transferred, 1500);
 
     // Add duplicate content under a second name, then reconnect and resume.
-    dev.files
-        .lock()
-        .unwrap()
-        .insert("DCIM/Camera/IMG_20261227_100001_dup.jpg".to_string(), payload);
+    dev.files.lock().unwrap().insert(
+        "DCIM/Camera/IMG_20261227_100001_dup.jpg".to_string(),
+        payload,
+    );
 
     let r2 = SyncEngine::new(store, cfg)
         .run(dev, None, CancellationToken::new())
@@ -279,7 +289,10 @@ async fn cut_mode_preserves_source_on_hash_mismatch_and_deletes_on_match() {
     let store = StateStore::open(&tmp.path().join("state.db")).unwrap();
 
     let mut files = HashMap::new();
-    files.insert("DCIM/Camera/IMG_20261227_120000.jpg".to_string(), b"verify-me-bytes".to_vec());
+    files.insert(
+        "DCIM/Camera/IMG_20261227_120000.jpg".to_string(),
+        b"verify-me-bytes".to_vec(),
+    );
     let dev = make_mock(files);
     *dev.corrupt_source_verify.lock().unwrap() = true;
 
@@ -301,25 +314,27 @@ async fn cut_mode_preserves_source_on_hash_mismatch_and_deletes_on_match() {
     // Now clear the simulated source read corruption and add a second file.
     // Run 2 safely retries the previously-failed item (now verified clean) AND cuts the new file.
     *dev.corrupt_source_verify.lock().unwrap() = false;
-    dev.files
-        .lock()
-        .unwrap()
-        .insert("DCIM/Camera/IMG_20261227_120001.jpg".to_string(), b"clean-cut-bytes".to_vec());
+    dev.files.lock().unwrap().insert(
+        "DCIM/Camera/IMG_20261227_120001.jpg".to_string(),
+        b"clean-cut-bytes".to_vec(),
+    );
     let r_ok = SyncEngine::new(store, cfg)
         .run(dev.clone(), None, CancellationToken::new())
         .await
         .unwrap();
     assert_eq!(r_ok.files_deleted, 2);
-    assert!(dev
-        .deleted
-        .lock()
-        .unwrap()
-        .contains("DCIM/Camera/IMG_20261227_120000.jpg"));
-    assert!(dev
-        .deleted
-        .lock()
-        .unwrap()
-        .contains("DCIM/Camera/IMG_20261227_120001.jpg"));
+    assert!(
+        dev.deleted
+            .lock()
+            .unwrap()
+            .contains("DCIM/Camera/IMG_20261227_120000.jpg")
+    );
+    assert!(
+        dev.deleted
+            .lock()
+            .unwrap()
+            .contains("DCIM/Camera/IMG_20261227_120001.jpg")
+    );
     assert!(dev.files.lock().unwrap().is_empty());
 }
 
@@ -330,9 +345,18 @@ async fn ptp_mode_restricts_scope_and_copy_mode_is_strictly_read_only() {
     let store = StateStore::open(&tmp.path().join("state.db")).unwrap();
 
     let mut files = HashMap::new();
-    files.insert("DCIM/Camera/IMG_20261227_090000.jpg".to_string(), b"ptp-photo".to_vec());
-    files.insert("Documents/contract.pdf".to_string(), b"not-for-ptp".to_vec());
-    files.insert("WhatsApp/Media/WhatsApp Documents/report.docx".to_string(), b"not-for-ptp-2".to_vec());
+    files.insert(
+        "DCIM/Camera/IMG_20261227_090000.jpg".to_string(),
+        b"ptp-photo".to_vec(),
+    );
+    files.insert(
+        "Documents/contract.pdf".to_string(),
+        b"not-for-ptp".to_vec(),
+    );
+    files.insert(
+        "WhatsApp/Media/WhatsApp Documents/report.docx".to_string(),
+        b"not-for-ptp-2".to_vec(),
+    );
 
     let dev = Arc::new(MockDevice {
         desc: DeviceDescriptor {
@@ -368,7 +392,10 @@ async fn ptp_mode_restricts_scope_and_copy_mode_is_strictly_read_only() {
     assert_eq!(report.plan.summary.skipped_out_of_scope, 2);
     assert_eq!(*dev.verify_calls.lock().unwrap(), 0);
     assert!(dev.deleted.lock().unwrap().is_empty());
-    assert!(dest.join("Media/2026/12 - December/Photos/IMG_20261227_090000.jpg").exists());
+    assert!(
+        dest.join("Media/2026/12 - December/Photos/IMG_20261227_090000.jpg")
+            .exists()
+    );
     assert!(!dest.join("Documents/contract.pdf").exists());
 }
 
@@ -379,10 +406,22 @@ async fn limit_flag_truncates_plan_before_disk_check_and_plan_ready() {
     let store = StateStore::open(&tmp.path().join("state.db")).unwrap();
 
     let mut files = HashMap::new();
-    files.insert("DCIM/Camera/IMG_20261227_090001.jpg".to_string(), vec![1u8; 1000]);
-    files.insert("DCIM/Camera/IMG_20261227_090002.jpg".to_string(), vec![2u8; 1000]);
-    files.insert("DCIM/Camera/IMG_20261227_090003.jpg".to_string(), vec![3u8; 1000]);
-    files.insert("DCIM/Camera/VID_20261227_090004.mp4".to_string(), vec![9u8; 50_000]); // skipped by max-size
+    files.insert(
+        "DCIM/Camera/IMG_20261227_090001.jpg".to_string(),
+        vec![1u8; 1000],
+    );
+    files.insert(
+        "DCIM/Camera/IMG_20261227_090002.jpg".to_string(),
+        vec![2u8; 1000],
+    );
+    files.insert(
+        "DCIM/Camera/IMG_20261227_090003.jpg".to_string(),
+        vec![3u8; 1000],
+    );
+    files.insert(
+        "DCIM/Camera/VID_20261227_090004.mp4".to_string(),
+        vec![9u8; 50_000],
+    ); // skipped by max-size
     let dev = make_mock(files);
 
     // 1. Without --limit (even with max_file_size = 5000), 3000 bytes + 2 GiB buffer > 2 GiB + 1500 -> MUST abort!
@@ -445,8 +484,14 @@ async fn selected_source_identities_transfers_only_chosen_files() {
     let store = StateStore::open(&tmp.path().join("state.db")).unwrap();
 
     let mut files = HashMap::new();
-    files.insert("DCIM/Camera/IMG_20261227_080001.jpg".to_string(), b"pick-me".to_vec());
-    files.insert("DCIM/Camera/IMG_20261227_080002.jpg".to_string(), b"leave-me".to_vec());
+    files.insert(
+        "DCIM/Camera/IMG_20261227_080001.jpg".to_string(),
+        b"pick-me".to_vec(),
+    );
+    files.insert(
+        "DCIM/Camera/IMG_20261227_080002.jpg".to_string(),
+        b"leave-me".to_vec(),
+    );
     let dev = make_mock(files);
 
     let mut selected = HashSet::new();
@@ -462,8 +507,15 @@ async fn selected_source_identities_transfers_only_chosen_files() {
         .unwrap();
     assert_eq!(report.plan.summary.to_copy, 1);
     assert_eq!(report.files_copied, 1);
-    assert!(dest.join("Media/2026/12 - December/Photos/IMG_20261227_080001.jpg").exists());
-    assert!(!dest.join("Media/2026/12 - December/Photos/IMG_20261227_080002.jpg").exists());
+    assert!(
+        dest.join("Media/2026/12 - December/Photos/IMG_20261227_080001.jpg")
+            .exists()
+    );
+    assert!(
+        !dest
+            .join("Media/2026/12 - December/Photos/IMG_20261227_080002.jpg")
+            .exists()
+    );
 }
 
 #[tokio::test]
@@ -473,8 +525,14 @@ async fn run_with_entries_bypasses_scan_and_reports_exact_counts() {
     let store = StateStore::open(&tmp.path().join("state.db")).unwrap();
 
     let mut files = HashMap::new();
-    files.insert("DCIM/Camera/IMG_20261227_081001.jpg".to_string(), b"cached-one".to_vec());
-    files.insert("DCIM/Camera/IMG_20261227_081002.jpg".to_string(), b"other-file".to_vec());
+    files.insert(
+        "DCIM/Camera/IMG_20261227_081001.jpg".to_string(),
+        b"cached-one".to_vec(),
+    );
+    files.insert(
+        "DCIM/Camera/IMG_20261227_081002.jpg".to_string(),
+        b"other-file".to_vec(),
+    );
     let dev = make_mock(files);
 
     let cached_entry = RemoteEntry {
@@ -492,26 +550,47 @@ async fn run_with_entries_bypasses_scan_and_reports_exact_counts() {
 
     let (ev_tx, mut ev_rx) = mpsc::channel(32);
     let report = SyncEngine::new(store, cfg)
-        .run_with_entries(dev.clone(), vec![cached_entry], Some(ev_tx), CancellationToken::new())
+        .run_with_entries(
+            dev.clone(),
+            vec![cached_entry],
+            Some(ev_tx),
+            CancellationToken::new(),
+        )
         .await
         .unwrap();
 
-    assert_eq!(*dev.scan_calls.lock().unwrap(), 0, "run_with_entries must never call scan_files");
+    assert_eq!(
+        *dev.scan_calls.lock().unwrap(),
+        0,
+        "run_with_entries must never call scan_files"
+    );
     assert_eq!(report.plan.summary.to_copy, 1);
     assert_eq!(report.files_copied, 1);
-    assert!(dest.join("Media/2026/12 - December/Photos/IMG_20261227_081001.jpg").exists());
-    assert!(!dest.join("Media/2026/12 - December/Photos/IMG_20261227_081002.jpg").exists());
+    assert!(
+        dest.join("Media/2026/12 - December/Photos/IMG_20261227_081001.jpg")
+            .exists()
+    );
+    assert!(
+        !dest
+            .join("Media/2026/12 - December/Photos/IMG_20261227_081002.jpg")
+            .exists()
+    );
 
     let mut saw_scan_progress = false;
     let mut plan_ready_total = None;
     while let Ok(ev) = ev_rx.try_recv() {
         match ev {
             usb_sync_core::SyncEvent::ScanProgress { .. } => saw_scan_progress = true,
-            usb_sync_core::SyncEvent::PlanReady { summary } => plan_ready_total = Some(summary.to_copy),
+            usb_sync_core::SyncEvent::PlanReady { summary } => {
+                plan_ready_total = Some(summary.to_copy)
+            }
             _ => {}
         }
     }
-    assert!(!saw_scan_progress, "cached transfer must not emit ScanProgress");
+    assert!(
+        !saw_scan_progress,
+        "cached transfer must not emit ScanProgress"
+    );
     assert_eq!(plan_ready_total, Some(1));
 }
 

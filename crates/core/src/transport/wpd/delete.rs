@@ -1,11 +1,11 @@
 use crate::error::TransportError;
 use widestring::U16CString;
 use windows::Win32::Devices::PortableDevices::{
-    IPortableDevice, IPortableDevicePropVariantCollection, PortableDevicePropVariantCollection,
-    PORTABLE_DEVICE_DELETE_NO_RECURSION,
+    IPortableDevice, IPortableDevicePropVariantCollection, PORTABLE_DEVICE_DELETE_NO_RECURSION,
+    PortableDevicePropVariantCollection,
 };
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::Variant::VT_LPWSTR;
 
 /// Bridges `IPortableDeviceContent::Delete` (not exposed by `winmtp 0.3.2`) via `windows 0.52`.
@@ -13,7 +13,11 @@ pub fn delete_wpd_object(device: &IPortableDevice, object_id: &str) -> Result<()
     unsafe {
         let content = device.Content().map_err(|e| TransportError::Protocol {
             backend: "wpd",
-            message: format!("device.Content() (HRESULT 0x{:08X}): {}", e.code().0 as u32, e.message()),
+            message: format!(
+                "device.Content() (HRESULT 0x{:08X}): {}",
+                e.code().0 as u32,
+                e.message()
+            ),
         })?;
         let ids: IPortableDevicePropVariantCollection = CoCreateInstance(
             &PortableDevicePropVariantCollection,
@@ -22,7 +26,11 @@ pub fn delete_wpd_object(device: &IPortableDevice, object_id: &str) -> Result<()
         )
         .map_err(|e| TransportError::Protocol {
             backend: "wpd",
-            message: format!("PortableDevicePropVariantCollection (HRESULT 0x{:08X}): {}", e.code().0 as u32, e.message()),
+            message: format!(
+                "PortableDevicePropVariantCollection (HRESULT 0x{:08X}): {}",
+                e.code().0 as u32,
+                e.message()
+            ),
         })?;
 
         let wide = U16CString::from_str(object_id).map_err(|e| TransportError::Protocol {
@@ -36,12 +44,20 @@ pub fn delete_wpd_object(device: &IPortableDevice, object_id: &str) -> Result<()
 
         ids.Add(&pv).map_err(|e| TransportError::Protocol {
             backend: "wpd",
-            message: format!("prop variant collection Add (HRESULT 0x{:08X}): {}", e.code().0 as u32, e.message()),
+            message: format!(
+                "prop variant collection Add (HRESULT 0x{:08X}): {}",
+                e.code().0 as u32,
+                e.message()
+            ),
         })?;
 
         let mut results: Option<IPortableDevicePropVariantCollection> = None;
         content
-            .Delete(PORTABLE_DEVICE_DELETE_NO_RECURSION.0 as u32, &ids, &mut results)
+            .Delete(
+                PORTABLE_DEVICE_DELETE_NO_RECURSION.0 as u32,
+                &ids,
+                &mut results,
+            )
             .map_err(|e| {
                 TransportError::PermissionDenied(format!(
                     "WPD Delete failed (HRESULT 0x{:08X}): {}",

@@ -43,7 +43,10 @@ pub async fn sync_quit(stream: &mut TcpStream) {
 
 /// Sends `LIS2` (64-bit size/mtime, Android 8+) over an open ADB `sync:` stream,
 /// automatically falling back to `LIST` (32-bit) if the server rejects `LIS2`.
-pub async fn sync_list(stream: &mut TcpStream, remote_dir: &str) -> Result<Vec<SyncEntry>, TransportError> {
+pub async fn sync_list(
+    stream: &mut TcpStream,
+    remote_dir: &str,
+) -> Result<Vec<SyncEntry>, TransportError> {
     match sync_list_v2(stream, remote_dir).await {
         Ok(entries) => Ok(entries),
         Err(TransportError::Unsupported(_)) => sync_list_v1(stream, remote_dir).await,
@@ -51,7 +54,10 @@ pub async fn sync_list(stream: &mut TcpStream, remote_dir: &str) -> Result<Vec<S
     }
 }
 
-async fn sync_list_v2(stream: &mut TcpStream, remote_dir: &str) -> Result<Vec<SyncEntry>, TransportError> {
+async fn sync_list_v2(
+    stream: &mut TcpStream,
+    remote_dir: &str,
+) -> Result<Vec<SyncEntry>, TransportError> {
     let path_bytes = remote_dir.as_bytes();
     let len = u32::try_from(path_bytes.len()).map_err(|_| TransportError::Protocol {
         backend: "adb-sync",
@@ -79,7 +85,8 @@ async fn sync_list_v2(stream: &mut TcpStream, remote_dir: &str) -> Result<Vec<Sy
                 let mtime = i64::from_le_bytes([
                     meta[52], meta[53], meta[54], meta[55], meta[56], meta[57], meta[58], meta[59],
                 ]);
-                let name_len = u32::from_le_bytes([meta[68], meta[69], meta[70], meta[71]]) as usize;
+                let name_len =
+                    u32::from_le_bytes([meta[68], meta[69], meta[70], meta[71]]) as usize;
                 let mut name_buf = vec![0u8; name_len];
                 stream.read_exact(&mut name_buf).await?;
                 let name = String::from_utf8_lossy(&name_buf).into_owned();
@@ -100,7 +107,9 @@ async fn sync_list_v2(stream: &mut TcpStream, remote_dir: &str) -> Result<Vec<Sy
             b"FAIL" => {
                 let msg = read_fail_message(stream).await?;
                 if out.is_empty() && msg.to_ascii_lowercase().contains("unknown") {
-                    return Err(TransportError::Unsupported("LIS2 not supported".to_string()));
+                    return Err(TransportError::Unsupported(
+                        "LIS2 not supported".to_string(),
+                    ));
                 }
                 return Err(TransportError::Protocol {
                     backend: "adb-sync",
@@ -117,7 +126,10 @@ async fn sync_list_v2(stream: &mut TcpStream, remote_dir: &str) -> Result<Vec<Sy
     Ok(out)
 }
 
-async fn sync_list_v1(stream: &mut TcpStream, remote_dir: &str) -> Result<Vec<SyncEntry>, TransportError> {
+async fn sync_list_v1(
+    stream: &mut TcpStream,
+    remote_dir: &str,
+) -> Result<Vec<SyncEntry>, TransportError> {
     let path_bytes = remote_dir.as_bytes();
     let len = u32::try_from(path_bytes.len()).map_err(|_| TransportError::Protocol {
         backend: "adb-sync",
@@ -139,7 +151,8 @@ async fn sync_list_v1(stream: &mut TcpStream, remote_dir: &str) -> Result<Vec<Sy
                 let mode = u32::from_le_bytes([meta[0], meta[1], meta[2], meta[3]]);
                 let size = u32::from_le_bytes([meta[4], meta[5], meta[6], meta[7]]) as u64;
                 let mtime = u32::from_le_bytes([meta[8], meta[9], meta[10], meta[11]]) as i64;
-                let name_len = u32::from_le_bytes([meta[12], meta[13], meta[14], meta[15]]) as usize;
+                let name_len =
+                    u32::from_le_bytes([meta[12], meta[13], meta[14], meta[15]]) as usize;
                 let mut name_buf = vec![0u8; name_len];
                 stream.read_exact(&mut name_buf).await?;
                 let name = String::from_utf8_lossy(&name_buf).into_owned();
@@ -167,7 +180,10 @@ async fn sync_list_v1(stream: &mut TcpStream, remote_dir: &str) -> Result<Vec<Sy
             other => {
                 return Err(TransportError::Protocol {
                     backend: "adb-sync",
-                    message: format!("unexpected LIST response tag: {:?}", String::from_utf8_lossy(other)),
+                    message: format!(
+                        "unexpected LIST response tag: {:?}",
+                        String::from_utf8_lossy(other)
+                    ),
                 });
             }
         }
@@ -176,7 +192,10 @@ async fn sync_list_v1(stream: &mut TcpStream, remote_dir: &str) -> Result<Vec<Sy
 }
 
 /// Sends `STA2` (64-bit size/mtime) to inspect a remote path, falling back to `STAT` (32-bit).
-pub async fn sync_stat(stream: &mut TcpStream, remote_path: &str) -> Result<Option<SyncEntry>, TransportError> {
+pub async fn sync_stat(
+    stream: &mut TcpStream,
+    remote_path: &str,
+) -> Result<Option<SyncEntry>, TransportError> {
     match sync_stat_v2(stream, remote_path).await {
         Ok(entry) => Ok(entry),
         Err(TransportError::Unsupported(_)) => sync_stat_v1(stream, remote_path).await,
@@ -184,7 +203,10 @@ pub async fn sync_stat(stream: &mut TcpStream, remote_path: &str) -> Result<Opti
     }
 }
 
-async fn sync_stat_v2(stream: &mut TcpStream, remote_path: &str) -> Result<Option<SyncEntry>, TransportError> {
+async fn sync_stat_v2(
+    stream: &mut TcpStream,
+    remote_path: &str,
+) -> Result<Option<SyncEntry>, TransportError> {
     let path_bytes = remote_path.as_bytes();
     let len = u32::try_from(path_bytes.len()).map_err(|_| TransportError::Protocol {
         backend: "adb-sync",
@@ -201,7 +223,9 @@ async fn sync_stat_v2(stream: &mut TcpStream, remote_path: &str) -> Result<Optio
         if &hdr[0..4] == b"FAIL" {
             let _ = read_fail_message(stream).await;
         }
-        return Err(TransportError::Unsupported("STA2 not supported".to_string()));
+        return Err(TransportError::Unsupported(
+            "STA2 not supported".to_string(),
+        ));
     }
     stream.read_exact(&mut hdr[4..]).await?;
     let err_code = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]);
@@ -231,7 +255,10 @@ async fn sync_stat_v2(stream: &mut TcpStream, remote_path: &str) -> Result<Optio
     }))
 }
 
-async fn sync_stat_v1(stream: &mut TcpStream, remote_path: &str) -> Result<Option<SyncEntry>, TransportError> {
+async fn sync_stat_v1(
+    stream: &mut TcpStream,
+    remote_path: &str,
+) -> Result<Option<SyncEntry>, TransportError> {
     let path_bytes = remote_path.as_bytes();
     let len = u32::try_from(path_bytes.len()).map_err(|_| TransportError::Protocol {
         backend: "adb-sync",
@@ -247,7 +274,10 @@ async fn sync_stat_v1(stream: &mut TcpStream, remote_path: &str) -> Result<Optio
     if &hdr[0..4] != b"STAT" {
         return Err(TransportError::Protocol {
             backend: "adb-sync",
-            message: format!("unexpected STAT tag: {:?}", String::from_utf8_lossy(&hdr[0..4])),
+            message: format!(
+                "unexpected STAT tag: {:?}",
+                String::from_utf8_lossy(&hdr[0..4])
+            ),
         });
     }
     let mode = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]);
@@ -508,7 +538,9 @@ mod tests {
             let mut p3 = vec![0u8; u32::from_le_bytes(len_b) as usize];
             sock.read_exact(&mut p3).await.unwrap();
             sock.write_all(b"DATA").await.unwrap();
-            sock.write_all(&(payload_srv.len() as u32).to_le_bytes()).await.unwrap();
+            sock.write_all(&(payload_srv.len() as u32).to_le_bytes())
+                .await
+                .unwrap();
             sock.write_all(&payload_srv).await.unwrap();
             sock.write_all(b"DONE").await.unwrap();
             sock.write_all(&0u32.to_le_bytes()).await.unwrap();
@@ -568,7 +600,9 @@ mod tests {
 
             for c in [&chunk_a, &chunk_b] {
                 sock.write_all(b"DATA").await.unwrap();
-                sock.write_all(&(c.len() as u32).to_le_bytes()).await.unwrap();
+                sock.write_all(&(c.len() as u32).to_le_bytes())
+                    .await
+                    .unwrap();
                 sock.write_all(c).await.unwrap();
             }
             sock.write_all(b"DONE").await.unwrap();

@@ -30,7 +30,9 @@ pub fn format_speed_mb_s(bytes: u64, elapsed_secs: f64) -> String {
 pub fn print_devices_table(devices: &[DeviceDescriptor]) {
     if devices.is_empty() {
         println!("No Android devices detected.");
-        println!("Tip: Enable USB Debugging (ADB) or unlock your phone and pick File/Photo Transfer.");
+        println!(
+            "Tip: Enable USB Debugging (ADB) or unlock your phone and pick File/Photo Transfer."
+        );
         return;
     }
     println!(
@@ -54,7 +56,10 @@ pub fn print_sync_report(report: &SyncReport) {
     let s = &report.plan.summary;
     println!();
     if report.dry_run {
-        println!("=== DRY-RUN: NO FILES WRITTEN OR DELETED ({}) ===", report.status);
+        println!(
+            "=== DRY-RUN: NO FILES WRITTEN OR DELETED ({}) ===",
+            report.status
+        );
     } else {
         println!("=== Sync Summary ({}) ===", report.status);
     }
@@ -103,10 +108,15 @@ pub fn print_sync_report(report: &SyncReport) {
         }
     }
     if report.limit_reached {
-        println!("Limit:       stopped cleanly after reaching --limit (remaining items stay resumable)");
+        println!(
+            "Limit:       stopped cleanly after reaching --limit (remaining items stay resumable)"
+        );
     }
     if s.unsorted_count > 0 {
-        println!("Unsorted:    {} items have no valid preview date", s.unsorted_count);
+        println!(
+            "Unsorted:    {} items have no valid preview date",
+            s.unsorted_count
+        );
     }
     if s.collision_count > 0 {
         println!(
@@ -279,8 +289,10 @@ impl ProgressRenderer {
                 self.update_overall_msg();
             }
             SyncEvent::FileDeleted { logical_rel_path } => {
-                self.file_bar
-                    .set_message(format!("deleted verified: {}", truncate(&logical_rel_path, 34)));
+                self.file_bar.set_message(format!(
+                    "deleted verified: {}",
+                    truncate(&logical_rel_path, 34)
+                ));
             }
             SyncEvent::FileFailed {
                 logical_rel_path,

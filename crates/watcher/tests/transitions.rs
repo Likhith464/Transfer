@@ -5,17 +5,24 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use usb_sync_core::transport::{
-    AuthState, DeleteToken, DeviceDescriptor, DeviceEvent, DeviceId, DeviceTransport,
-    ProgressSink, PullResult, ResumeCapability, ScanScope, ScanStats, StorageRoot,
-    TransportCapabilities, TransportKind, TransportProvider,
+    AuthState, DeleteToken, DeviceDescriptor, DeviceEvent, DeviceId, DeviceTransport, ProgressSink,
+    PullResult, ResumeCapability, ScanScope, ScanStats, StorageRoot, TransportCapabilities,
+    TransportKind, TransportProvider,
 };
 use usb_sync_core::{StateStore, TransportError};
-use usb_sync_sorter::{build_source_identity, RemoteEntry, UsbMode};
+use usb_sync_sorter::{RemoteEntry, UsbMode, build_source_identity};
 use usb_sync_watcher::{
     NotificationPayload, Notifier, NotifyDecision, TransitionTracker, WatcherConfig, WatcherDaemon,
 };
 
-fn event(id: &str, serial: &str, transport: TransportKind, mode: UsbMode, auth: AuthState, ts: i64) -> DeviceEvent {
+fn event(
+    id: &str,
+    serial: &str,
+    transport: TransportKind,
+    mode: UsbMode,
+    auth: AuthState,
+    ts: i64,
+) -> DeviceEvent {
     DeviceEvent {
         device: DeviceDescriptor {
             id: DeviceId(id.to_string()),
@@ -104,7 +111,11 @@ impl DeviceTransport for FakeTransport {
     ) -> Result<[u8; 32], TransportError> {
         unreachable!("watcher must never hash remote files")
     }
-    async fn delete_file(&self, _entry: &RemoteEntry, _token: DeleteToken) -> Result<(), TransportError> {
+    async fn delete_file(
+        &self,
+        _entry: &RemoteEntry,
+        _token: DeleteToken,
+    ) -> Result<(), TransportError> {
         unreachable!("watcher must never delete files")
     }
     async fn close(&self) -> Result<(), TransportError> {
@@ -138,7 +149,10 @@ impl TransportProvider for FakeProvider {
         cancel.cancelled().await;
         Ok(())
     }
-    async fn open(&self, _device_id: &DeviceId) -> Result<Arc<dyn DeviceTransport>, TransportError> {
+    async fn open(
+        &self,
+        _device_id: &DeviceId,
+    ) -> Result<Arc<dyn DeviceTransport>, TransportError> {
         let mut list = self.transports.lock().unwrap();
         let t = if list.len() > 1 {
             list.remove(0)
@@ -164,27 +178,69 @@ impl Notifier for CaptureNotifier {
 fn notifies_once_on_unauthorized_to_ready_and_debounces_flaps() {
     let mut tracker = TransitionTracker::new(30);
     assert_eq!(
-        tracker.observe(&event("adb:S1", "S1", TransportKind::Adb, UsbMode::Adb, AuthState::Unauthorized, 100)),
+        tracker.observe(&event(
+            "adb:S1",
+            "S1",
+            TransportKind::Adb,
+            UsbMode::Adb,
+            AuthState::Unauthorized,
+            100
+        )),
         NotifyDecision::Ignore
     );
     assert!(matches!(
-        tracker.observe(&event("adb:S1", "S1", TransportKind::Adb, UsbMode::Adb, AuthState::Ready, 105)),
+        tracker.observe(&event(
+            "adb:S1",
+            "S1",
+            TransportKind::Adb,
+            UsbMode::Adb,
+            AuthState::Ready,
+            105
+        )),
         NotifyDecision::Notify { .. }
     ));
     assert_eq!(
-        tracker.observe(&event("adb:S1", "S1", TransportKind::Adb, UsbMode::Adb, AuthState::Unauthorized, 110)),
+        tracker.observe(&event(
+            "adb:S1",
+            "S1",
+            TransportKind::Adb,
+            UsbMode::Adb,
+            AuthState::Unauthorized,
+            110
+        )),
         NotifyDecision::Ignore
     );
     assert_eq!(
-        tracker.observe(&event("adb:S1", "S1", TransportKind::Adb, UsbMode::Adb, AuthState::Ready, 112)),
+        tracker.observe(&event(
+            "adb:S1",
+            "S1",
+            TransportKind::Adb,
+            UsbMode::Adb,
+            AuthState::Ready,
+            112
+        )),
         NotifyDecision::Ignore
     );
     assert_eq!(
-        tracker.observe(&event("adb:S1", "S1", TransportKind::Adb, UsbMode::Adb, AuthState::Unauthorized, 140)),
+        tracker.observe(&event(
+            "adb:S1",
+            "S1",
+            TransportKind::Adb,
+            UsbMode::Adb,
+            AuthState::Unauthorized,
+            140
+        )),
         NotifyDecision::Ignore
     );
     assert!(matches!(
-        tracker.observe(&event("adb:S1", "S1", TransportKind::Adb, UsbMode::Adb, AuthState::Ready, 145)),
+        tracker.observe(&event(
+            "adb:S1",
+            "S1",
+            TransportKind::Adb,
+            UsbMode::Adb,
+            AuthState::Ready,
+            145
+        )),
         NotifyDecision::Notify { .. }
     ));
 }
@@ -193,11 +249,25 @@ fn notifies_once_on_unauthorized_to_ready_and_debounces_flaps() {
 fn adb_shadows_duplicate_wpd_for_same_serial() {
     let mut tracker = TransitionTracker::new(30);
     assert!(matches!(
-        tracker.observe(&event("adb:ABC", "ABC", TransportKind::Adb, UsbMode::Adb, AuthState::Ready, 10)),
+        tracker.observe(&event(
+            "adb:ABC",
+            "ABC",
+            TransportKind::Adb,
+            UsbMode::Adb,
+            AuthState::Ready,
+            10
+        )),
         NotifyDecision::Notify { .. }
     ));
     assert_eq!(
-        tracker.observe(&event("wpd:XYZ", "ABC", TransportKind::WpdMtp, UsbMode::FileTransferMtp, AuthState::Ready, 11)),
+        tracker.observe(&event(
+            "wpd:XYZ",
+            "ABC",
+            TransportKind::WpdMtp,
+            UsbMode::FileTransferMtp,
+            AuthState::Ready,
+            11
+        )),
         NotifyDecision::Ignore
     );
 }
@@ -250,7 +320,13 @@ async fn daemon_counts_new_items_against_sqlite_without_transferring() {
     };
     store.upsert_device(&dev_desc).unwrap();
     store
-        .create_session("s0", &dev_desc, usb_sync_core::TransferMode::Copy, false, "C:\\Dest")
+        .create_session(
+            "s0",
+            &dev_desc,
+            usb_sync_core::TransferMode::Copy,
+            false,
+            "C:\\Dest",
+        )
         .unwrap();
     let tid = store
         .upsert_discovered_transfer(
@@ -280,8 +356,22 @@ async fn daemon_counts_new_items_against_sqlite_without_transferring() {
     let fake_adb = Arc::new(FakeProvider {
         kind: TransportKind::Adb,
         events: vec![
-            event("adb:WATCH1", "WATCH1", TransportKind::Adb, UsbMode::Adb, AuthState::Unauthorized, 100),
-            event("adb:WATCH1", "WATCH1", TransportKind::Adb, UsbMode::Adb, AuthState::Ready, 105),
+            event(
+                "adb:WATCH1",
+                "WATCH1",
+                TransportKind::Adb,
+                UsbMode::Adb,
+                AuthState::Unauthorized,
+                100,
+            ),
+            event(
+                "adb:WATCH1",
+                "WATCH1",
+                TransportKind::Adb,
+                UsbMode::Adb,
+                AuthState::Ready,
+                105,
+            ),
         ],
         transports: Mutex::new(vec![Arc::new(FakeTransport {
             desc: dev_desc.clone(),
@@ -315,7 +405,10 @@ async fn daemon_counts_new_items_against_sqlite_without_transferring() {
         tokio::time::sleep(Duration::from_millis(200)).await;
         cancel_t.cancel();
     });
-    daemon.run_with_providers(fake_adb, None, cancel).await.unwrap();
+    daemon
+        .run_with_providers(fake_adb, None, cancel)
+        .await
+        .unwrap();
 
     assert_eq!(*pulls.lock().unwrap(), 0);
     let items = captured.lock().unwrap();
@@ -385,8 +478,22 @@ async fn wpd_retries_after_locked_empty_storage_then_notifies_ptp_media_count() 
     let fake_wpd = Arc::new(FakeProvider {
         kind: TransportKind::WpdPtp,
         events: vec![
-            event("wpd:LOCKED1", "LOCKED1", TransportKind::WpdPtp, UsbMode::PhotoTransferPtp, AuthState::Ready, 100),
-            event("wpd:LOCKED1", "LOCKED1", TransportKind::WpdPtp, UsbMode::PhotoTransferPtp, AuthState::Ready, 102),
+            event(
+                "wpd:LOCKED1",
+                "LOCKED1",
+                TransportKind::WpdPtp,
+                UsbMode::PhotoTransferPtp,
+                AuthState::Ready,
+                100,
+            ),
+            event(
+                "wpd:LOCKED1",
+                "LOCKED1",
+                TransportKind::WpdPtp,
+                UsbMode::PhotoTransferPtp,
+                AuthState::Ready,
+                102,
+            ),
         ],
         transports: Mutex::new(vec![locked, unlocked]),
     });

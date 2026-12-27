@@ -1,7 +1,7 @@
 use crate::classifier::{classify_entry, is_excluded_path};
 use crate::error::SortError;
 use crate::hasher::hash_file_blake3;
-use crate::metadata::{resolve_best_date, MetadataExtractor};
+use crate::metadata::{MetadataExtractor, resolve_best_date};
 use crate::naming::{build_output_rel_path, resolve_collision_path};
 use crate::types::{
     Blake3Digest, DedupeLookup, MediaCategory, PlanSummary, PlannedAction, PlannedItem,
@@ -570,13 +570,14 @@ impl SortPlan {
                 }
                 PlannedAction::Deduplicate => format!(
                     "DEDUP -> {}",
-                    item.existing_canonical_path.as_deref().unwrap_or("existing")
+                    item.existing_canonical_path
+                        .as_deref()
+                        .unwrap_or("existing")
                 ),
                 PlannedAction::SkipAlreadySynced => "SKIP: already synced".to_string(),
-                PlannedAction::SkipOutOfScope => format!(
-                    "SKIP: out of scope ({})",
-                    self.mode.display_label()
-                ),
+                PlannedAction::SkipOutOfScope => {
+                    format!("SKIP: out of scope ({})", self.mode.display_label())
+                }
                 PlannedAction::SkipExcluded => match item.reason.as_deref() {
                     Some(r) if r.starts_with("exceeds --max-size") => format!("SKIP: {r}"),
                     _ => "SKIP: excluded".to_string(),

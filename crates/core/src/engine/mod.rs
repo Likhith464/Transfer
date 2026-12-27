@@ -10,21 +10,21 @@ use crate::engine::staging::{
     atomic_commit_staged_file, cleanup_empty_dir, join_rel_path, remove_if_exists,
     staging_part_path, to_fs_path,
 };
-use crate::engine::verifier::{verify_and_mint_delete_token, CutVerificationContext};
+use crate::engine::verifier::{CutVerificationContext, verify_and_mint_delete_token};
 use crate::error::{SyncError, TransportError};
-use crate::state::{recovery, AuditEntry, StateStore};
+use crate::state::{AuditEntry, StateStore, recovery};
 use crate::transport::{
     DeviceTransport, ProgressSink, RemoteEntry, ResumeCapability, ScanScope, TransferProgress,
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use usb_sync_sorter::{
-    build_dry_run_plan, hash_file_blake3, resolve_final_destination, Blake3Digest, PlannedAction,
-    SortPlan,
+    Blake3Digest, PlannedAction, SortPlan, build_dry_run_plan, hash_file_blake3,
+    resolve_final_destination,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -184,9 +184,7 @@ impl SyncEngine {
         };
 
         // 2. Build preview plan against SQLite dedup/incremental index.
-        let lookup = self
-            .store
-            .device_scoped_lookup(&desc.id.0, &dest_root_str);
+        let lookup = self.store.device_scoped_lookup(&desc.id.0, &dest_root_str);
         let mut plan = build_dry_run_plan(&discovered, mode, &self.config.planner, &lookup)?;
 
         // Optional selective transfer filter (`transfer_selected_files`).
@@ -238,14 +236,8 @@ impl SyncEngine {
 
         // Strictly zero writes or deletions in --dry-run mode.
         if self.config.dry_run {
-            self.store.finalize_session(
-                &session_id,
-                &desc.id.0,
-                "completed",
-                0,
-                0,
-                None,
-            )?;
+            self.store
+                .finalize_session(&session_id, &desc.id.0, "completed", 0, 0, None)?;
             emit(
                 &event_tx,
                 SyncEvent::SessionFinished {
@@ -353,9 +345,9 @@ impl SyncEngine {
                 .as_ref()
                 .and_then(|p| p.staging_path.as_deref())
                 .map(PathBuf::from);
-            let part_path = prior_part_path
-                .clone()
-                .unwrap_or_else(|| staging_part_path(&self.config.staging_dir, &session_id, transfer_id));
+            let part_path = prior_part_path.clone().unwrap_or_else(|| {
+                staging_part_path(&self.config.staging_dir, &session_id, transfer_id)
+            });
 
             let outcome = self
                 .process_single_file(
@@ -389,7 +381,8 @@ impl SyncEngine {
                         files_deleted += 1;
                     }
                 }
-                Err(SyncError::Cancelled) | Err(SyncError::Transport(TransportError::Cancelled)) => {
+                Err(SyncError::Cancelled)
+                | Err(SyncError::Transport(TransportError::Cancelled)) => {
                     interrupted = true;
                     break;
                 }
@@ -530,9 +523,11 @@ impl SyncEngine {
                 };
 
                 if let Some(parent) = part_path.parent() {
-                    std::fs::create_dir_all(to_fs_path(parent)).map_err(|source| SyncError::Io {
-                        path: parent.display().to_string(),
-                        source,
+                    std::fs::create_dir_all(to_fs_path(parent)).map_err(|source| {
+                        SyncError::Io {
+                            path: parent.display().to_string(),
+                            source,
+                        }
                     })?;
                 }
 

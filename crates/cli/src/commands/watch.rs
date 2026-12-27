@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use usb_sync_core::config::default_app_data_dir;
-use usb_sync_core::{default_dest_root, StateStore};
+use usb_sync_core::{StateStore, default_dest_root};
 use usb_sync_watcher::{WatcherConfig, WatcherDaemon};
 
 #[allow(clippy::too_many_arguments)]

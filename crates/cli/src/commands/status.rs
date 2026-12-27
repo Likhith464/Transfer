@@ -44,7 +44,11 @@ pub fn run(state_db: &Path, device: Option<&str>, limit: usize, json: bool) -> R
                 "{:<10} {:<22} {:<6} {:<22} {:>7} {:>7} {:>7}",
                 &s.session_id[..8.min(s.session_id.len())],
                 s.device_id,
-                if s.dry_run { "dry" } else { s.transfer_mode.as_str() },
+                if s.dry_run {
+                    "dry"
+                } else {
+                    s.transfer_mode.as_str()
+                },
                 s.status,
                 s.files_copied,
                 s.files_deduped,

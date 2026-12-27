@@ -3,7 +3,7 @@
 mod notify;
 mod wic;
 
-use notify::{show_and_focus_main_window, TauriNotifier};
+use notify::{TauriNotifier, show_and_focus_main_window};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -21,10 +21,10 @@ use usb_sync_core::transport::{
     AuthState, DeviceDescriptor, RemoteEntry, ScanScope, TransportManager, TransportProvider,
 };
 use usb_sync_core::{
-    default_dest_root, default_state_db_path, EngineConfig, SessionRecord, StateStore, SyncEngine,
-    SyncEvent, SyncReport, TransferMode,
+    EngineConfig, SessionRecord, StateStore, SyncEngine, SyncEvent, SyncReport, TransferMode,
+    default_dest_root, default_state_db_path,
 };
-use usb_sync_sorter::{build_dry_run_plan, MediaCategory, PlannedAction, PlannerConfig};
+use usb_sync_sorter::{MediaCategory, PlannedAction, PlannerConfig, build_dry_run_plan};
 use usb_sync_watcher::{WatcherConfig, WatcherDaemon};
 
 /// Max file size auto-fetched for grid thumbnails (larger photos open on demand in the modal).
@@ -288,7 +288,12 @@ fn cache_key_for_entry(file_id: &str, entry: &RemoteEntry) -> String {
 
 /// Decodes `src_path`, returns original `(width, height)`, downscales to `max_px` (Lanczos3),
 /// and writes a crisp RGB JPEG atomically to `dst_path`.
-fn resize_to_jpeg(src_path: &Path, dst_path: &Path, max_px: u32, quality: u8) -> Result<(u32, u32), String> {
+fn resize_to_jpeg(
+    src_path: &Path,
+    dst_path: &Path,
+    max_px: u32,
+    quality: u8,
+) -> Result<(u32, u32), String> {
     use image::codecs::jpeg::JpegEncoder;
     use image::imageops::FilterType;
     use std::io::BufWriter;
@@ -433,7 +438,11 @@ fn browser_category_label(cat: Option<MediaCategory>) -> &'static str {
     }
 }
 
-fn build_engine_config(req: &SyncOptionsRequest, state_db_path: PathBuf, dry_run: bool) -> EngineConfig {
+fn build_engine_config(
+    req: &SyncOptionsRequest,
+    state_db_path: PathBuf,
+    dry_run: bool,
+) -> EngineConfig {
     let dest = if req.dest.trim().is_empty() {
         default_dest_root()
     } else {
@@ -568,10 +577,7 @@ async fn list_device_files(
     }
     let manager = build_manager(&state, transport.as_deref());
     let (device, active_transport) = resolve_transport(&manager, device_id.as_deref()).await?;
-    let usb_mode = active_transport
-        .detect_mode()
-        .await
-        .unwrap_or(device.mode);
+    let usb_mode = active_transport.detect_mode().await.unwrap_or(device.mode);
 
     let (tx, mut rx) = mpsc::channel::<RemoteEntry>(256);
     let scope = ScanScope {
@@ -697,10 +703,13 @@ async fn get_fast_thumbnail(
     if state.transfer_in_progress.load(Ordering::Acquire) {
         return Ok(None);
     }
-    let manager = build_manager(&state, Some(match device.transport {
-        usb_sync_core::TransportKind::Adb => "adb",
-        _ => "wpd",
-    }));
+    let manager = build_manager(
+        &state,
+        Some(match device.transport {
+            usb_sync_core::TransportKind::Adb => "adb",
+            _ => "wpd",
+        }),
+    );
     let transport = manager
         .open_device(&device)
         .await
@@ -794,18 +803,19 @@ async fn get_hq_thumbnail(
     let raw_tmp = preview_root.join(format!("{key}_raw.{ext}"));
 
     let bg_tok = state.current_bg_token();
-    let manager = build_manager(&state, Some(match device.transport {
-        usb_sync_core::TransportKind::Adb => "adb",
-        _ => "wpd",
-    }));
+    let manager = build_manager(
+        &state,
+        Some(match device.transport {
+            usb_sync_core::TransportKind::Adb => "adb",
+            _ => "wpd",
+        }),
+    );
     let transport = manager
         .open_device(&device)
         .await
         .map_err(|e| e.to_string())?;
     let noop: usb_sync_core::ProgressSink = Arc::new(|_| {});
-    let pull_res = transport
-        .pull_file(&entry, &raw_tmp, 0, noop, bg_tok)
-        .await;
+    let pull_res = transport.pull_file(&entry, &raw_tmp, 0, noop, bg_tok).await;
     let fast_fallback_path = thumb_root.join(format!("{key}_mtp.jpg"));
     let _ = pull_res.map_err(|e| {
         let _ = std::fs::remove_file(&raw_tmp);
@@ -843,7 +853,10 @@ async fn get_hq_thumbnail(
             tracing::debug!(file = %entry.file_name, codec_missing, error = %err, "HQ thumbnail decode skipped");
             // Fall back to cached or freshly pulled native WPD/PTP JPEG thumbnail.
             if fast_fallback_path.exists()
-                || matches!(transport.pull_thumbnail(&entry, &fast_fallback_path).await, Ok(Some(_)))
+                || matches!(
+                    transport.pull_thumbnail(&entry, &fast_fallback_path).await,
+                    Ok(Some(_))
+                )
             {
                 let _ = std::fs::remove_file(&raw_tmp);
                 let _ = transport.close().await;
@@ -946,10 +959,13 @@ async fn get_hover_preview(
             return Err("transfer_in_progress".to_string());
         }
         let bg_tok = state.current_bg_token();
-        let manager = build_manager(&state, Some(match device.transport {
-            usb_sync_core::TransportKind::Adb => "adb",
-            _ => "wpd",
-        }));
+        let manager = build_manager(
+            &state,
+            Some(match device.transport {
+                usb_sync_core::TransportKind::Adb => "adb",
+                _ => "wpd",
+            }),
+        );
         let transport = manager
             .open_device(&device)
             .await
@@ -962,7 +978,9 @@ async fn get_hover_preview(
         let _ = transport.close().await;
         let _ = pull_res.map_err(|e| {
             let _ = std::fs::remove_file(&tmp_path);
-            if matches!(e, usb_sync_core::TransportError::Cancelled) || state.background_io_blocked() {
+            if matches!(e, usb_sync_core::TransportError::Cancelled)
+                || state.background_io_blocked()
+            {
                 "transfer_in_progress".to_string()
             } else {
                 e.to_string()
@@ -1035,18 +1053,19 @@ async fn get_hover_preview(
     let raw_tmp = preview_root.join(format!("{key}_hover_raw.{ext}"));
 
     let bg_tok = state.current_bg_token();
-    let manager = build_manager(&state, Some(match device.transport {
-        usb_sync_core::TransportKind::Adb => "adb",
-        _ => "wpd",
-    }));
+    let manager = build_manager(
+        &state,
+        Some(match device.transport {
+            usb_sync_core::TransportKind::Adb => "adb",
+            _ => "wpd",
+        }),
+    );
     let transport = manager
         .open_device(&device)
         .await
         .map_err(|e| e.to_string())?;
     let noop: usb_sync_core::ProgressSink = Arc::new(|_| {});
-    let pull_res = transport
-        .pull_file(&entry, &raw_tmp, 0, noop, bg_tok)
-        .await;
+    let pull_res = transport.pull_file(&entry, &raw_tmp, 0, noop, bg_tok).await;
     let _ = pull_res.map_err(|e| {
         let _ = std::fs::remove_file(&raw_tmp);
         if matches!(e, usb_sync_core::TransportError::Cancelled) || state.background_io_blocked() {
@@ -1092,7 +1111,10 @@ async fn get_hover_preview(
             let _ = std::fs::create_dir_all(&thumb_root);
             let fast_fallback_path = thumb_root.join(format!("{key}_mtp.jpg"));
             if fast_fallback_path.exists()
-                || matches!(transport.pull_thumbnail(&entry, &fast_fallback_path).await, Ok(Some(_)))
+                || matches!(
+                    transport.pull_thumbnail(&entry, &fast_fallback_path).await,
+                    Ok(Some(_))
+                )
             {
                 let _ = std::fs::remove_file(&raw_tmp);
                 let _ = transport.close().await;
@@ -1201,7 +1223,10 @@ async fn get_file_preview(
     }
 
     if state.transfer_in_progress.load(Ordering::Acquire) {
-        return Err("Transfer in progress — wait for it to finish before previewing another file.".to_string());
+        return Err(
+            "Transfer in progress — wait for it to finish before previewing another file."
+                .to_string(),
+        );
     }
     let _serial = state.preview_lock.lock().await;
     // Re-check cache after acquiring lock (avoids duplicate pulls while scrolling).
@@ -1224,13 +1249,19 @@ async fn get_file_preview(
         }
     }
     if state.transfer_in_progress.load(Ordering::Acquire) {
-        return Err("Transfer in progress — wait for it to finish before previewing another file.".to_string());
+        return Err(
+            "Transfer in progress — wait for it to finish before previewing another file."
+                .to_string(),
+        );
     }
 
-    let manager = build_manager(&state, Some(match device.transport {
-        usb_sync_core::TransportKind::Adb => "adb",
-        _ => "wpd",
-    }));
+    let manager = build_manager(
+        &state,
+        Some(match device.transport {
+            usb_sync_core::TransportKind::Adb => "adb",
+            _ => "wpd",
+        }),
+    );
     let transport = manager
         .open_device(&device)
         .await
@@ -1276,7 +1307,10 @@ async fn get_file_preview(
                 let _ = std::fs::create_dir_all(&thumb_root);
                 let fast_fallback_path = thumb_root.join(format!("{key_hash}_mtp.jpg"));
                 if fast_fallback_path.exists()
-                    || matches!(transport.pull_thumbnail(&entry, &fast_fallback_path).await, Ok(Some(_)))
+                    || matches!(
+                        transport.pull_thumbnail(&entry, &fast_fallback_path).await,
+                        Ok(Some(_))
+                    )
                 {
                     let _ = std::fs::remove_file(&cache_path);
                     let _ = transport.close().await;
@@ -1410,13 +1444,9 @@ async fn transfer_selected_files(
         .collect();
 
     // Fast path: look up ONLY the requested IDs from the cached scan index so we never re-scan.
-    let cached_hit = state
-        .discovered_entries
-        .lock()
-        .ok()
-        .and_then(|guard| {
-            lookup_cached_selected_entries(&guard, &unique_ids, request.device_id.as_deref())
-        });
+    let cached_hit = state.discovered_entries.lock().ok().and_then(|guard| {
+        lookup_cached_selected_entries(&guard, &unique_ids, request.device_id.as_deref())
+    });
 
     let dest = if request.dest.trim().is_empty() {
         default_dest_root()
@@ -1871,7 +1901,10 @@ fn cancel_sync(state: State<'_, AppState>) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn get_history(state: State<'_, AppState>, limit: Option<usize>) -> Result<Vec<SessionRecord>, String> {
+fn get_history(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> Result<Vec<SessionRecord>, String> {
     state
         .store
         .list_sessions(None, limit.unwrap_or(25))

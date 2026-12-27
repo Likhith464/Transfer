@@ -4,7 +4,7 @@ use crate::state::{AuditEntry, StateStore};
 use crate::transport::{DeleteToken, DeviceTransport, ProgressSink, RemoteEntry};
 use std::path::Path;
 use tokio_util::sync::CancellationToken;
-use usb_sync_sorter::{hash_file_blake3, Blake3Digest};
+use usb_sync_sorter::{Blake3Digest, hash_file_blake3};
 
 pub struct CutVerificationContext<'a> {
     pub transfer_id: i64,

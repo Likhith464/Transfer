@@ -7,13 +7,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use widestring::U16CString;
-use windows::core::PCWSTR;
 use windows::Win32::Devices::PortableDevices::{
     IPortableDevice, IPortableDeviceResources, WPD_RESOURCE_DEFAULT, WPD_RESOURCE_THUMBNAIL,
 };
-use windows::Win32::System::Com::STGM_READ;
 use windows::Win32::System::Com::IStream;
+use windows::Win32::System::Com::STGM_READ;
 use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
+use windows::core::PCWSTR;
 
 const STREAM_CHUNK_BYTES: usize = 1024 * 1024; // Fixed 1 MiB chunk buffer for streaming I/O
 const HRESULT_ERROR_BUSY: u32 = 0x8007_00AA; // ERROR_BUSY: "The requested resource is in use"
@@ -138,7 +138,11 @@ pub fn pull_object_thumbnail(
                 break;
             }
             let mut bytes_read: u32 = 0;
-            let hr = stream.Read(buf.as_mut_ptr() as *mut _, buf.len() as u32, Some(&mut bytes_read));
+            let hr = stream.Read(
+                buf.as_mut_ptr() as *mut _,
+                buf.len() as u32,
+                Some(&mut bytes_read),
+            );
             if hr.is_err() {
                 read_failed = true;
                 break;
@@ -192,10 +196,17 @@ pub fn pull_object_to_file(
     let mut writer = BufWriter::with_capacity(STREAM_CHUNK_BYTES, file);
     let mut hasher = blake3::Hasher::new();
 
-    let total = stream_object(device, object_id, expected_size, progress, cancel, |chunk| {
-        hasher.update(chunk);
-        writer.write_all(chunk)
-    })?;
+    let total = stream_object(
+        device,
+        object_id,
+        expected_size,
+        progress,
+        cancel,
+        |chunk| {
+            hasher.update(chunk);
+            writer.write_all(chunk)
+        },
+    )?;
     writer.flush()?;
 
     Ok(PullResult {
@@ -213,10 +224,17 @@ pub fn hash_object_blake3(
     cancel: &CancellationToken,
 ) -> Result<[u8; 32], TransportError> {
     let mut hasher = blake3::Hasher::new();
-    stream_object(device, object_id, expected_size, progress, cancel, |chunk| {
-        hasher.update(chunk);
-        Ok(())
-    })?;
+    stream_object(
+        device,
+        object_id,
+        expected_size,
+        progress,
+        cancel,
+        |chunk| {
+            hasher.update(chunk);
+            Ok(())
+        },
+    )?;
     Ok(*hasher.finalize().as_bytes())
 }
 
@@ -236,11 +254,16 @@ fn stream_object(
             message: format!("invalid object id: {e}"),
         })?;
         let mut optimal_buf: u32 = STREAM_CHUNK_BYTES as u32;
-        let stream = open_wpd_stream(&resources, &wide_id, &WPD_RESOURCE_DEFAULT, &mut optimal_buf)
-            .map_err(|err| TransportError::Protocol {
-                backend: "wpd",
-                message: format!("object '{object_id}': {err}"),
-            })?;
+        let stream = open_wpd_stream(
+            &resources,
+            &wide_id,
+            &WPD_RESOURCE_DEFAULT,
+            &mut optimal_buf,
+        )
+        .map_err(|err| TransportError::Protocol {
+            backend: "wpd",
+            message: format!("object '{object_id}': {err}"),
+        })?;
 
         // Always use a fixed 1 MiB chunk buffer so RAM stays flat even on 10+ GB videos.
         let mut buf = vec![0u8; STREAM_CHUNK_BYTES];
@@ -321,7 +344,10 @@ mod tests {
             Err(other.clone())
         })
         .unwrap_err();
-        assert_eq!(non_busy_attempts, 1, "non-busy HRESULT must fail immediately");
+        assert_eq!(
+            non_busy_attempts, 1,
+            "non-busy HRESULT must fail immediately"
+        );
         assert!(err2.to_string().contains("0x80070005"));
     }
 }

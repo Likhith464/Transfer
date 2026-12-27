@@ -8,12 +8,15 @@ pub mod error;
 pub mod state;
 pub mod transport;
 
-pub use config::{default_dest_root, default_state_db_path, default_staging_dir, is_inside_onedrive, EngineConfig, TransferMode};
+pub use config::{
+    EngineConfig, TransferMode, default_dest_root, default_staging_dir, default_state_db_path,
+    is_inside_onedrive,
+};
 pub use engine::{SyncEngine, SyncEvent, SyncReport};
 pub use error::{StoreError, SyncError, TransportError};
 pub use state::{PendingTransfer, SessionRecord, StateStore};
 pub use transport::{
-    correlate_devices, validate_delete_token, DeviceDescriptor, DeviceEvent, DeviceId,
-    DeviceTransport, ProgressSink, PullResult, ResumeCapability, ScanScope, ScanStats, StorageRoot,
-    TransportCapabilities, TransportKind, TransportManager, TransportProvider,
+    DeviceDescriptor, DeviceEvent, DeviceId, DeviceTransport, ProgressSink, PullResult,
+    ResumeCapability, ScanScope, ScanStats, StorageRoot, TransportCapabilities, TransportKind,
+    TransportManager, TransportProvider, correlate_devices, validate_delete_token,
 };

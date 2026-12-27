@@ -185,7 +185,10 @@ impl DeleteToken {
 }
 
 /// Ensures a `DeleteToken` minted for file A can never be used to delete file B.
-pub fn validate_delete_token(token: &DeleteToken, entry: &RemoteEntry) -> Result<(), TransportError> {
+pub fn validate_delete_token(
+    token: &DeleteToken,
+    entry: &RemoteEntry,
+) -> Result<(), TransportError> {
     let actual_identity = usb_sync_sorter::build_source_identity(entry);
     if token.expected_source_identity() != actual_identity {
         return Err(TransportError::InvalidDeleteToken(format!(
@@ -347,7 +350,11 @@ pub fn correlate_devices(mut devices: Vec<DeviceDescriptor>) -> Vec<DeviceDescri
 
     let mut out: Vec<DeviceDescriptor> = best_by_serial.into_values().collect();
     out.extend(uncorrelated);
-    out.sort_by(|a, b| a.display_name.cmp(&b.display_name).then(a.id.0.cmp(&b.id.0)));
+    out.sort_by(|a, b| {
+        a.display_name
+            .cmp(&b.display_name)
+            .then(a.id.0.cmp(&b.id.0))
+    });
     out
 }
 

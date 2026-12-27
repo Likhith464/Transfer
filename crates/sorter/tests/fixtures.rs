@@ -1,10 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use usb_sync_sorter::{
-    build_dry_run_plan, build_dry_run_plan_from_local_dir, build_dry_run_plan_with_hashes,
-    hash_file_blake3, resolve_final_destination, Blake3Digest, DateSource, DedupeLookup,
-    MediaCategory, MetadataExtractor, PlannedAction, PlannerConfig, RemoteEntry, SortError,
-    UsbMode,
+    Blake3Digest, DateSource, DedupeLookup, MediaCategory, MetadataExtractor, PlannedAction,
+    PlannerConfig, RemoteEntry, SortError, UsbMode, build_dry_run_plan,
+    build_dry_run_plan_from_local_dir, build_dry_run_plan_with_hashes, hash_file_blake3,
+    resolve_final_destination,
 };
 
 #[derive(Default)]
@@ -110,9 +110,15 @@ fn jpg_heic_mp4_mov_embedded_metadata_extraction() {
 
     let (heic_entry, _) = entry_for("camera/exif_photo.heic", None);
     let (heic_hash, _) = hash_file_blake3(&heic_path).unwrap();
-    let heic_res =
-        resolve_final_destination(&heic_entry, &heic_path, &heic_hash, UsbMode::Adb, &cfg(), &idx)
-            .unwrap();
+    let heic_res = resolve_final_destination(
+        &heic_entry,
+        &heic_path,
+        &heic_hash,
+        UsbMode::Adb,
+        &cfg(),
+        &idx,
+    )
+    .unwrap();
     assert_eq!(
         heic_res.dest_rel_path,
         "Media/2026/09 - September/Photos/exif_photo.heic"
@@ -201,14 +207,21 @@ fn categorizes_apps_screenshots_screen_recordings_and_documents() {
         )
         .unwrap();
         assert_eq!(res.category, expected_cat, "cat mismatch for {rel}");
-        assert_eq!(res.app_name.as_deref(), expected_app, "app mismatch for {rel}");
+        assert_eq!(
+            res.app_name.as_deref(),
+            expected_app,
+            "app mismatch for {rel}"
+        );
         assert_eq!(res.dest_rel_path, expected_path, "path mismatch for {rel}");
     }
 
     // Also verify optional separate Screen Recordings bucket.
     let mut sep_cfg = cfg();
     sep_cfg.separate_screen_recordings = true;
-    let (sr_entry, sr_path) = entry_for("screen_recordings/Screen_Recording_20261227_140000.mp4", None);
+    let (sr_entry, sr_path) = entry_for(
+        "screen_recordings/Screen_Recording_20261227_140000.mp4",
+        None,
+    );
     let (sr_hash, _) = hash_file_blake3(&sr_path).unwrap();
     let sr_res =
         resolve_final_destination(&sr_entry, &sr_path, &sr_hash, UsbMode::Adb, &sep_cfg, &idx)
@@ -224,9 +237,15 @@ fn deduplicates_identical_blake3_and_renames_same_name_collision() {
     let mut idx = InMemoryIndex::default();
     let (orig_entry, orig_path) = entry_for("camera/exif_photo.jpg", None);
     let (orig_hash, _) = hash_file_blake3(&orig_path).unwrap();
-    let orig_res =
-        resolve_final_destination(&orig_entry, &orig_path, &orig_hash, UsbMode::Adb, &cfg(), &idx)
-            .unwrap();
+    let orig_res = resolve_final_destination(
+        &orig_entry,
+        &orig_path,
+        &orig_hash,
+        UsbMode::Adb,
+        &cfg(),
+        &idx,
+    )
+    .unwrap();
     idx.record(orig_hash, orig_res.dest_rel_path.clone());
 
     let (dup_entry, dup_path) = entry_for("duplicates/exif_photo_copy.jpg", None);
@@ -299,20 +318,36 @@ fn full_corpus_dry_run_dedups_and_renders_before_after_tree() {
         ("duplicates/exif_photo_copy.jpg".to_string(), None),
         ("collisions/exif_photo.jpg".to_string(), None),
         ("whatsapp/IMG-20261227-WA0001.jpg".to_string(), None),
-        ("telegram/Telegram Images/IMG_20261103_091500.jpg".to_string(), None),
-        ("instagram/Instagram/2026-06-15_20-10-00.jpg".to_string(), None),
-        ("screenshots/Screenshot_20261227-111500.png".to_string(), None),
-        ("screen_recordings/Screen_Recording_20261227_140000.mp4".to_string(), None),
+        (
+            "telegram/Telegram Images/IMG_20261103_091500.jpg".to_string(),
+            None,
+        ),
+        (
+            "instagram/Instagram/2026-06-15_20-10-00.jpg".to_string(),
+            None,
+        ),
+        (
+            "screenshots/Screenshot_20261227-111500.png".to_string(),
+            None,
+        ),
+        (
+            "screen_recordings/Screen_Recording_20261227_140000.mp4".to_string(),
+            None,
+        ),
         ("documents/invoice.pdf".to_string(), None),
         ("unsorted/random_blob.jpg".to_string(), Some(0)),
         ("corrupt/truncated.jpg".to_string(), Some(mtime_fallback_ts)),
         ("noise/.thumbnails/thumb.jpg".to_string(), None),
         ("noise/.nomedia".to_string(), None),
-        ("whatsapp/Android/media/com.whatsapp/WhatsApp/Databases/msgstore.db".to_string(), None),
+        (
+            "whatsapp/Android/media/com.whatsapp/WhatsApp/Databases/msgstore.db".to_string(),
+            None,
+        ),
     ];
 
-    let plan = build_dry_run_plan_from_local_dir(&fixtures_root(), &inputs, UsbMode::Adb, &cfg(), &idx)
-        .unwrap();
+    let plan =
+        build_dry_run_plan_from_local_dir(&fixtures_root(), &inputs, UsbMode::Adb, &cfg(), &idx)
+            .unwrap();
 
     assert_eq!(plan.summary.total_discovered, 17);
     assert_eq!(plan.summary.to_deduplicate, 1);
@@ -327,7 +362,10 @@ fn full_corpus_dry_run_dedups_and_renders_before_after_tree() {
         .find(|i| i.entry.logical_rel_path == "corrupt/truncated.jpg")
         .unwrap();
     assert_eq!(corrupt_item.action, PlannedAction::Copy);
-    assert_eq!(corrupt_item.date.as_ref().unwrap().source, DateSource::Mtime);
+    assert_eq!(
+        corrupt_item.date.as_ref().unwrap().source,
+        DateSource::Mtime
+    );
     assert_eq!(
         corrupt_item.planned_rel_path.as_deref(),
         Some("Media/2026/03 - March/Photos/truncated.jpg")
@@ -353,9 +391,17 @@ fn full_corpus_dry_run_dedups_and_renders_before_after_tree() {
     let (e1, p1) = entry_for("camera/exif_photo.jpg", None);
     let (e2, p2) = entry_for("duplicates/exif_photo_copy.jpg", None);
     let mut hashes = HashMap::new();
-    hashes.insert(e1.logical_rel_path.clone(), hash_file_blake3(&p1).unwrap().0);
-    hashes.insert(e2.logical_rel_path.clone(), hash_file_blake3(&p2).unwrap().0);
-    let preview = build_dry_run_plan_with_hashes(&[e1, e2], Some(&hashes), UsbMode::Adb, &cfg(), &idx).unwrap();
+    hashes.insert(
+        e1.logical_rel_path.clone(),
+        hash_file_blake3(&p1).unwrap().0,
+    );
+    hashes.insert(
+        e2.logical_rel_path.clone(),
+        hash_file_blake3(&p2).unwrap().0,
+    );
+    let preview =
+        build_dry_run_plan_with_hashes(&[e1, e2], Some(&hashes), UsbMode::Adb, &cfg(), &idx)
+            .unwrap();
     assert_eq!(preview.summary.to_copy, 1);
     assert_eq!(preview.summary.to_deduplicate, 1);
 }

@@ -1,6 +1,6 @@
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager};
 use usb_sync_watcher::{NotificationPayload, Notifier};
 

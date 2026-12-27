@@ -95,9 +95,8 @@ pub fn build_output_rel_path(
             }
         }
         MediaCategory::App => {
-            let app = sanitize_windows_component(
-                classification.app_name.as_deref().unwrap_or("Other"),
-            );
+            let app =
+                sanitize_windows_component(classification.app_name.as_deref().unwrap_or("Other"));
             match date {
                 Some(dt) => format!(
                     "Apps/{app}/{}/{}/{safe_name}",
