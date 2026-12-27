@@ -1,0 +1,25 @@
+[package]
+name = "usb-sync-watcher"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Background USB authorization watcher and native Windows Toast notifications"
+
+[dependencies]
+usb-sync-core.workspace = true
+usb-sync-sorter.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+async-trait.workspace = true
+jiff.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+tauri-winrt-notification.workspace = true
+winreg.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

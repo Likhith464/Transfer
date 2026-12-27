@@ -1,0 +1,77 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/sorter",
+    "crates/core",
+    "crates/watcher",
+    "crates/cli",
+    "apps/desktop/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+# Internal workspace crates
+usb-sync-sorter = { path = "crates/sorter" }
+usb-sync-core = { path = "crates/core" }
+usb-sync-watcher = { path = "crates/watcher" }
+
+# Core required crates (per spec & approved plan)
+nom-exif = "3.8"
+blake3 = { version = "1.8", features = ["std", "rayon"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+winmtp = "0.3.2"
+clap = { version = "4.6", features = ["derive", "env", "color", "help", "suggestions"] }
+
+# Windows WPD COM interop (pinned to match winmtp 0.3.2 public types)
+windows = { version = "0.52", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_Devices_PortableDevices",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_Storage_FileSystem",
+    "Win32_Graphics_Imaging",
+] }
+widestring = "1.2"
+tauri-winrt-notification = "0.8"
+winreg = "0.56"
+
+# Async runtime & traits
+tokio = { version = "1", features = [
+    "rt-multi-thread",
+    "macros",
+    "sync",
+    "fs",
+    "io-util",
+    "net",
+    "process",
+    "time",
+    "signal",
+] }
+tokio-util = { version = "0.7", features = ["rt", "codec"] }
+async-trait = "0.1"
+
+# Metadata, time, regex, serialization
+regex = "1"
+jiff = { version = "0.2", features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Errors, logging, CLI UX & utilities
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+directories = "6"
+hex = "0.4"
+uuid = { version = "1", features = ["v4", "serde"] }
+indicatif = "0.18"
+
+# Testing
+tempfile = "3"

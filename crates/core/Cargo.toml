@@ -1,0 +1,29 @@
+[package]
+name = "usb-sync-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "UI-agnostic DeviceTransport trait, ADB/WPD transports, SQLite state DB, and resumable transfer engine"
+
+[dependencies]
+usb-sync-sorter.workspace = true
+blake3.workspace = true
+rusqlite.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+async-trait.workspace = true
+jiff.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+directories.workspace = true
+uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winmtp.workspace = true
+windows.workspace = true
+widestring.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

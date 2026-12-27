@@ -1,0 +1,20 @@
+[package]
+name = "usb-sync-sorter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Pure metadata extraction, smart sorting, BLAKE3 deduplication, and dry-run planner"
+
+[dependencies]
+nom-exif.workspace = true
+blake3.workspace = true
+regex.workspace = true
+jiff.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+hex.workspace = true
